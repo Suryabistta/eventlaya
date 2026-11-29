@@ -21,7 +21,7 @@ class NotificationService {
   static const _channelName = 'Eventlaya alerts';
   static const _channelDescription = 'Booking requests, team chat messages and gate alerts';
 
-  /// White "इ" status-bar icon (res/drawable-*/ic_stat_eventlaya.png) and the
+  /// White e-pin status-bar icon (res/drawable-*/ic_stat_eventlaya.png) and the
   /// brand crimson it is tinted with in the shade.
   static const _smallIcon = 'ic_stat_eventlaya';
   static const _brandColor = Color(0xFFC2215A);

@@ -31,7 +31,7 @@ log = logging.getLogger(__name__)
 
 WIDTH, HEIGHT = 1200, 630
 MAX_BYTES = 300 * 1024
-VERSION = 'v1'  # bump to regenerate every image after a design change
+VERSION = 'v2'  # bump to regenerate every image after a design change (v2: new eventlaya logo)
 BRAND = (194, 33, 90)        # #C2215A
 BRAND_DARK = (140, 20, 64)
 WHITE = (255, 255, 255)

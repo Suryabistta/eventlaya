@@ -64,7 +64,8 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Wordmark(size: 96, tagline: true),
+            // The logo is wide (about 5:1): keep it off the screen edges
+            Padding(padding: EdgeInsets.symmetric(horizontal: 40), child: Wordmark(size: 72, tagline: true)),
             SizedBox(height: 28),
             SizedBox(
               width: 22,

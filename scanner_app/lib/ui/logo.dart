@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../core/site_branding.dart';
 
-/// Eventlaya app icon: white इ on the brand red tile.
+/// Eventlaya app icon: the white e-pin on the brand red tile.
 class LogoMark extends StatelessWidget {
   final double size;
   const LogoMark({super.key, this.size = 40});
@@ -20,9 +20,9 @@ class LogoMark extends StatelessWidget {
   }
 }
 
-/// Eventlaya wordmark (इभेन्टलय). Uses the superadmin's Mobile app logo
+/// Eventlaya logo ("eventlaya" with the e-pin). Uses the superadmin's Mobile app logo
 /// (Admin → Site logo) when one is set, otherwise the built-in image. [tagline]
-/// only affects the built-in image (adds "Every Event, Every Voice").
+/// picks the built-in file (both are the plain logo since the tagline-less redesign).
 class Wordmark extends StatelessWidget {
   final double size;
   final bool tagline;
