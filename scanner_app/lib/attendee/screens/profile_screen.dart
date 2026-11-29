@@ -6,10 +6,13 @@ import '../../core/legal.dart';
 import '../../core/storage.dart';
 import '../../payments/my_payments_screen.dart';
 import '../../providers/auth_provider.dart';
+import '../../screens/common/fingerprint_section.dart';
 import '../../screens/common/session.dart';
 import '../../screens/login_screen.dart';
-import '../../screens/staff/staff_shell.dart' show AccountCard;
+import '../../models/app_user.dart';
+import '../../screens/staff/staff_shell.dart' show UserAvatar;
 import '../../ui/ui.dart';
+import '../attendee_shell.dart';
 import '../providers/pass_providers.dart';
 import '../../providers/modules_provider.dart';
 import '../../reviews/review_lists.dart';
@@ -61,7 +64,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   void initState() {
     super.initState();
     PackageInfo.fromPlatform().then((i) {
-      if (mounted) setState(() => _version = '${i.version} (${i.buildNumber})');
+      if (mounted) setState(() => _version = i.version);
     }).catchError((_) {});
     AppStorage.getServerUrl().then((v) {
       if (mounted) setState(() => _server = v);
@@ -76,14 +79,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final reviews = ref.watch(moduleEnabledProvider(AppModule.reviews));
     final marketplace = ref.watch(moduleEnabledProvider(AppModule.marketplace));
     final payments = ref.watch(moduleEnabledProvider(AppModule.payments));
+    final favourites = ref.watch(moduleEnabledProvider(AppModule.favourites));
+    final customServer = _server != null && _server != AppStorage.defaultServerUrl;
 
     return AppScaffold(
       title: 'Profile',
+      compact: true,
       slivers: [
-        if (user == null)
-          const SliverToBoxAdapter(child: _SignInCard())
-        else ...[
-          SliverToBoxAdapter(child: AccountCard(user: user)),
+        SliverToBoxAdapter(child: user == null ? const _SignInCard() : _ProfileHeader(user: user)),
+        if (user != null) ...[
           const SliverToBoxAdapter(
             child: VerifyEmailBanner(message: 'Verify your email to keep your tickets on every device.'),
           ),
@@ -109,27 +113,57 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 ],
               ),
             ),
-          SliverToBoxAdapter(
-            child: GroupedSection(
-              header: 'Account',
-              separatorInset: 58,
-              children: [
+        ],
+        SliverToBoxAdapter(
+          child: GroupedSection(
+            header: 'My activity',
+            separatorInset: 58,
+            children: [
+              ListRow(
+                leading: const RowIcon(Icons.confirmation_number_rounded),
+                title: 'My tickets',
+                value: passes.isEmpty ? null : '${passes.length}',
+                chevron: true,
+                onTap: () => AttendeeShell.openTickets(context),
+              ),
+              if (user != null && favourites)
                 ListRow(
-                  leading: const RowIcon(Icons.edit_rounded, background: AppColors.ink600),
-                  title: 'Edit profile',
+                  leading: const RowIcon(Icons.favorite_rounded, background: AppColors.brand),
+                  title: 'Favourites',
                   chevron: true,
-                  onTap: () => openEditProfile(context),
+                  onTap: () => _push(context, const SavedEventsScreen()),
                 ),
+              if (user != null && reviews)
                 ListRow(
-                  leading: RowIcon(user.emailVerified ? Icons.mark_email_read_rounded : Icons.mark_email_unread_rounded,
-                      background: user.emailVerified ? AppColors.success : AppColors.marigold),
-                  title: 'Email',
-                  value: user.emailVerified ? 'Verified' : 'Not verified',
-                  chevron: !user.emailVerified,
-                  onTap: user.emailVerified ? null : () => openVerifyEmail(context),
+                  leading: const RowIcon(Icons.star_rounded, background: AppColors.marigold),
+                  title: 'My reviews',
+                  chevron: true,
+                  onTap: () => openMyReviews(context),
                 ),
+              if (user != null && marketplace)
                 ListRow(
-                  leading: const RowIcon(Icons.lock_rounded, background: AppColors.ink500),
+                  leading: const RowIcon(Icons.forum_rounded, background: AppColors.success),
+                  title: 'My inquiries',
+                  chevron: true,
+                  onTap: () => openMyInquiries(context),
+                ),
+              if (payments)
+                ListRow(
+                  leading: const RowIcon(Icons.receipt_long_rounded, background: AppColors.ink600),
+                  title: 'My payments',
+                  chevron: true,
+                  onTap: () => _push(context, const MyPaymentsScreen()),
+                ),
+            ],
+          ),
+        ),
+        if (user != null)
+          SliverToBoxAdapter(
+            child: FingerprintSection(
+              header: 'Sign-in & security',
+              before: [
+                ListRow(
+                  leading: const RowIcon(Icons.lock_rounded, background: AppColors.ink600),
                   title: user.hasPassword ? 'Change password' : 'Set a password',
                   subtitle: user.socialProviders.isEmpty
                       ? null
@@ -137,93 +171,111 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   chevron: true,
                   onTap: () => openChangePassword(context),
                 ),
-                if (ref.watch(moduleEnabledProvider(AppModule.favourites)))
-                  ListRow(
-                    leading: const RowIcon(Icons.favorite_rounded, background: AppColors.brand),
-                    title: 'Saved events',
-                    chevron: true,
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SavedEventsScreen())),
-                  ),
-                if (reviews)
-                  ListRow(
-                    leading: const RowIcon(Icons.star_rounded, background: AppColors.marigold),
-                    title: 'My reviews',
-                    chevron: true,
-                    onTap: () => openMyReviews(context),
-                  ),
-                if (marketplace)
-                  ListRow(
-                    leading: const RowIcon(Icons.forum_rounded, background: AppColors.success),
-                    title: 'My inquiries',
-                    chevron: true,
-                    onTap: () => openMyInquiries(context),
-                  ),
               ],
             ),
           ),
-        ],
+        // Always visible, signed in or not (Play Store: privacy policy reachable in the app).
+        // Signed in, "Delete account" below replaces the deletion info page.
+        SliverToBoxAdapter(child: LegalSection(deleteInfo: user == null)),
+        if (user != null)
+          SliverToBoxAdapter(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              PrimaryButton(
+                label: 'Sign out',
+                icon: Icons.logout_rounded,
+                tone: ButtonTone.danger,
+                tonal: true,
+                onPressed: () => confirmSignOut(context, ref),
+              ),
+              if (!user.isSuperAdmin)
+                TextButton(
+                  onPressed: () => deleteAccountFlow(context, ref),
+                  child: Text('Delete account', style: AppType.body(14, weight: FontWeight.w600, color: AppColors.ink500)),
+                ),
+            ]),
+          ),
+        // One quiet line for support ("which version are you on?"); the dev server shows only when changed.
         SliverToBoxAdapter(
-          child: GroupedSection(
-            header: 'This phone',
-            separatorInset: 58,
-            children: [
-              ListRow(
-                leading: const RowIcon(Icons.confirmation_number_rounded),
-                title: 'Saved passes',
-                value: '${passes.length}',
-              ),
-              if (payments)
-                ListRow(
-                  leading: const RowIcon(Icons.receipt_long_rounded, background: AppColors.success),
-                  title: 'My payments',
-                  subtitle: 'Tickets and vote packs paid online',
-                  chevron: true,
-                  onTap: () => _push(context, const MyPaymentsScreen()),
-                ),
-              if (_server != null && _server != AppStorage.defaultServerUrl)
-                ListRow(
-                  leading: const RowIcon(Icons.dns_outlined, background: AppColors.ink400),
-                  title: 'Server',
-                  value: _server!.replaceFirst(RegExp(r'^https?://'), ''),
-                ),
-              ListRow(
-                leading: const RowIcon(Icons.info_outline_rounded, background: AppColors.ink400),
-                title: 'App version',
-                value: _version,
-              ),
-            ],
+          child: Padding(
+            padding: const EdgeInsets.only(top: 12, bottom: 8),
+            child: Text(
+              [
+                if (_version.isNotEmpty) 'Eventlaya $_version',
+                if (customServer) _server!.replaceFirst(RegExp(r'^https?://'), ''),
+              ].join(' · '),
+              textAlign: TextAlign.center,
+              style: AppType.body(12, color: AppColors.ink400),
+            ),
           ),
         ),
-        // Always visible, signed in or not (Play Store: privacy policy reachable in the app).
-        const SliverToBoxAdapter(child: LegalSection()),
-        if (user != null) ...[
-          SliverToBoxAdapter(
-            child: GroupedSection(
-              children: [
-                ListRow(
-                  title: 'Sign out',
-                  destructive: true,
-                  centered: true,
-                  onTap: () => confirmSignOut(context, ref),
+      ],
+    );
+  }
+}
+
+/// Signed-in header: photo, name, email (or mobile), role for organizers /
+/// staff / businesses, and Edit profile.
+class _ProfileHeader extends StatelessWidget {
+  final AppUser user;
+  const _ProfileHeader({required this.user});
+
+  @override
+  Widget build(BuildContext context) {
+    final role = switch (user.role) {
+      UserRole.superadmin => 'Superadmin',
+      UserRole.organizer => 'Organizer',
+      UserRole.staff => 'Gate staff',
+      UserRole.vendor => 'Business',
+      _ => null,
+    };
+    final contact = user.email.trim().isNotEmpty ? user.email : (user.phoneNumber ?? '');
+    final org = (user.organizationName ?? '').trim();
+    final faded = Colors.white.withValues(alpha: 0.82);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 20),
+      decoration: BoxDecoration(gradient: brandGradient, borderRadius: BorderRadius.circular(AppRadius.xl + 4)),
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.35), shape: BoxShape.circle),
+            child: UserAvatar(user: user, size: 64),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(user.fullName,
+                  maxLines: 2, overflow: TextOverflow.ellipsis, style: AppType.heading(21, color: Colors.white)),
+              if (contact.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(contact, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppType.body(14, color: faded)),
+              ],
+              if (org.isNotEmpty)
+                Text(org, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppType.body(13, color: faded)),
+              if (role != null) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(role, style: AppType.body(12, weight: FontWeight.w700, color: Colors.white)),
                 ),
               ],
-            ),
+            ]),
           ),
-          if (!user.isSuperAdmin)
-            SliverToBoxAdapter(
-              child: GroupedSection(
-                children: [
-                  ListRow(
-                    title: 'Delete account',
-                    destructive: true,
-                    centered: true,
-                    onTap: () => deleteAccountFlow(context, ref),
-                  ),
-                ],
-              ),
-            ),
-        ],
-      ],
+        ]),
+        const SizedBox(height: 16),
+        PrimaryButton(
+          label: 'Edit profile',
+          icon: Icons.edit_rounded,
+          tone: ButtonTone.onDark,
+          tonal: true,
+          onPressed: () => openEditProfile(context),
+        ),
+      ]),
     );
   }
 }

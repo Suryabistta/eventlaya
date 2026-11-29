@@ -29,6 +29,14 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   final _api = ApiClient();
 
+  /// The last [login] failed because the email/password is wrong (or the
+  /// account is gone), not for another reason such as ended staff access or a
+  /// network problem. Fingerprint sign-in then forgets the saved password.
+  bool lastLoginRejected = false;
+
+  /// What the server says for a wrong email/password or a deleted/inactive account.
+  static const _noActiveAccount = 'No active account found';
+
   Future<void> loadFromStorage() async {
     final jsonStr = await AppStorage.getUserJson();
     if (jsonStr != null) {
@@ -45,6 +53,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
   /// remembered for next time.
   Future<bool> login(String email, String password, {bool keepSignedIn = true}) async {
     state = state.copyWith(isLoading: true, error: null);
+    lastLoginRejected = false;
     try {
       final response = await _api.post('/api/auth/login/', data: {
         'email': email,
@@ -59,6 +68,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
       );
       return ok;
     } on DioException catch (e) {
+      final data = e.response?.data;
+      final detail = data is Map ? '${data['detail'] ?? ''}' : '';
+      lastLoginRejected = e.response?.statusCode == 401 && detail.contains(_noActiveAccount);
       state = state.copyWith(isLoading: false, error: _api.errorMessage(e));
       return false;
     } catch (e) {

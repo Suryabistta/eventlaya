@@ -1,7 +1,7 @@
 package com.eventlaya.eventlaya_scanner
 
 import android.content.Intent
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
@@ -10,8 +10,10 @@ import io.flutter.plugin.common.MethodChannel
  * `initialLink` returns the link the app was opened with (once), and links that arrive while the app is
  * running are sent with `link`. Flutter's own route-based deep linking is off in the manifest
  * (flutter_deeplinking_enabled=false) because the app navigates imperatively.
+ *
+ * A FlutterFragmentActivity because fingerprint sign-in (local_auth) needs one.
  */
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private var channel: MethodChannel? = null
     private var initialLink: String? = null
 

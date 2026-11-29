@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/biometric_sign_in.dart';
 import '../core/legal.dart';
 import '../core/storage.dart';
 import '../providers/auth_provider.dart';
@@ -31,6 +32,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool _keepSignedIn = true;
   String? _socialBusy;
 
+  /// The phone has a fingerprint set up, and the account fingerprint sign-in is on for (null = off).
+  bool _bioAvailable = false;
+  String? _bioEmail;
+  bool _bioBusy = false;
+
   // Hidden developer escape hatch: tap the logo 7 times to change the server.
   int _logoTaps = 0;
   DateTime? _lastLogoTap;
@@ -42,6 +48,81 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     AppStorage.getLastEmail().then((email) {
       if (mounted && email != null && _emailCtrl.text.isEmpty) _emailCtrl.text = email;
     });
+    _loadBiometric();
+  }
+
+  Future<void> _loadBiometric() async {
+    final available = await BiometricSignIn.available();
+    final email = available ? await BiometricSignIn.savedEmail() : null;
+    if (!mounted) return;
+    setState(() {
+      _bioAvailable = available;
+      _bioEmail = email;
+    });
+    if (email != null && _emailCtrl.text.isEmpty) _emailCtrl.text = email;
+  }
+
+  /// Fingerprint → saved email + password → the normal email sign-in.
+  Future<void> _fingerprintSignIn() async {
+    FocusScope.of(context).unfocus();
+    if (_bioEmail == null) {
+      AppToast.info(context, 'Sign in with your password once, then you can use your fingerprint.');
+      return;
+    }
+    if (_bioBusy) return;
+    setState(() => _bioBusy = true);
+    try {
+      final saved = await BiometricSignIn.unlock();
+      if (saved == null || !mounted) return;
+      final auth = ref.read(authProvider.notifier);
+      final ok = await auth.login(saved.email, saved.password, keepSignedIn: _keepSignedIn);
+      if (!mounted) return;
+      if (ok) {
+        HapticFeedback.lightImpact();
+        await _afterSignIn();
+      } else if (auth.lastLoginRejected) {
+        // Password changed on another device (or the account is gone): forget it.
+        await BiometricSignIn.clear();
+        if (!mounted) return;
+        setState(() => _bioEmail = null);
+        _emailCtrl.text = saved.email;
+        AppToast.error(context, 'Your password has changed. Sign in with your password to turn fingerprint on again.');
+      } else {
+        AppToast.error(context, ref.read(authProvider).error ?? "Couldn't sign in. Try again.");
+      }
+    } finally {
+      if (mounted) setState(() => _bioBusy = false);
+    }
+  }
+
+  /// After a password sign-in: offer fingerprint sign-in for next time.
+  Future<void> _offerFingerprint(String email, String password) async {
+    if (!_bioAvailable) return;
+    if (BiometricSignIn.matches(_bioEmail, [email])) {
+      await BiometricSignIn.save(_bioEmail!, password); // keep the saved password current
+      return;
+    }
+    // Asked once per account on this phone; after "Cancel" it stays in Profile.
+    if (await BiometricSignIn.declined(email) || !mounted) return;
+    final yes = await confirmSheet(
+      context,
+      title: 'Sign in with your fingerprint?',
+      message: 'Next time, touch the fingerprint button instead of typing your password. '
+          'Your password stays encrypted on this phone. You can turn this on or off any time in Profile.',
+      confirmLabel: 'Turn on fingerprint',
+      destructive: false,
+    );
+    if (!mounted) return;
+    if (!yes) {
+      await BiometricSignIn.markDeclined(email);
+      return;
+    }
+    if (!await BiometricSignIn.confirm('Confirm your fingerprint to turn on fingerprint sign-in')) return;
+    final saved = await BiometricSignIn.save(email, password);
+    if (!mounted) return;
+    saved
+        ? AppToast.success(context, 'Fingerprint sign-in is on')
+        : AppToast.error(context, 'Couldn’t turn on fingerprint sign-in on this phone.');
   }
 
   Future<void> _loadServerUrl() async {
@@ -72,14 +153,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     FocusScope.of(context).unfocus();
     if (!_formKey.currentState!.validate()) return;
 
+    final email = _emailCtrl.text.trim();
+    final password = _passwordCtrl.text;
     final success = await ref.read(authProvider.notifier).login(
-          _emailCtrl.text.trim(),
-          _passwordCtrl.text,
+          email,
+          password,
           keepSignedIn: _keepSignedIn,
         );
 
     if (!mounted) return;
     if (success) {
+      try {
+        await _offerFingerprint(email, password);
+      } catch (e) {
+        debugPrint('Fingerprint offer failed: $e'); // never keep a signed-in user on this screen
+      }
+      if (!mounted) return;
       await _afterSignIn();
     } else {
       HapticFeedback.mediumImpact();
@@ -279,11 +368,23 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               ),
                             ],
                           ),
-                          PrimaryButton(
-                            label: 'Sign in',
-                            loading: authState.isLoading,
-                            onPressed: _login,
-                          ),
+                          Row(children: [
+                            Expanded(
+                              child: PrimaryButton(
+                                label: 'Sign in',
+                                loading: authState.isLoading && !_bioBusy,
+                                onPressed: _bioBusy ? null : _login,
+                              ),
+                            ),
+                            if (_bioAvailable) ...[
+                              const SizedBox(width: 10),
+                              _FingerprintButton(
+                                on: _bioEmail != null,
+                                busy: _bioBusy,
+                                onPressed: authState.isLoading ? null : _fingerprintSignIn,
+                              ),
+                            ],
+                          ]),
                           _SocialButtons(busy: _socialBusy, onTap: _social),
                           const SizedBox(height: 8),
                           TextButton(
@@ -328,6 +429,38 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Small square fingerprint button beside "Sign in".
+class _FingerprintButton extends StatelessWidget {
+  final bool on;
+  final bool busy;
+  final VoidCallback? onPressed;
+  const _FingerprintButton({required this.on, required this.busy, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: on ? 'Sign in with fingerprint' : 'Fingerprint sign-in',
+      child: SizedBox(
+        width: 50,
+        height: 50,
+        child: FilledButton(
+          onPressed: busy ? null : onPressed,
+          style: FilledButton.styleFrom(
+            padding: EdgeInsets.zero,
+            backgroundColor: on ? AppColors.brandTint : AppColors.ink100,
+            foregroundColor: on ? AppColors.brand : AppColors.ink600,
+            disabledBackgroundColor: AppColors.ink100,
+          ),
+          child: busy
+              ? const SizedBox(
+                  width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.2, color: AppColors.brand))
+              : Icon(Icons.fingerprint_rounded, size: 28, semanticLabel: on ? 'Sign in with fingerprint' : 'Fingerprint sign-in'),
         ),
       ),
     );

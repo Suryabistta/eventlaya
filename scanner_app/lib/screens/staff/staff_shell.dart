@@ -18,6 +18,7 @@ import '../../providers/scan_provider.dart';
 import '../../ui/ui.dart';
 import '../common/format.dart';
 import '../common/passes.dart';
+import '../common/fingerprint_section.dart';
 import '../common/session.dart';
 import 'gate_select_screen.dart';
 import 'scanner_screen.dart';
@@ -323,6 +324,7 @@ class _StaffAccountScreenState extends ConsumerState<StaffAccountScreen> {
             ],
           ),
         ),
+        const SliverToBoxAdapter(child: FingerprintSection()),
         const SliverToBoxAdapter(child: LegalSection()),
         SliverToBoxAdapter(
           child: GroupedSection(

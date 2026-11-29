@@ -9,6 +9,7 @@ import '../../core/storage.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/modules_provider.dart';
 import '../../reviews/review_lists.dart';
+import '../../screens/common/fingerprint_section.dart';
 import '../../screens/common/session.dart';
 import '../../screens/staff/staff_shell.dart' show AccountCard;
 import '../../ui/ui.dart';
@@ -144,6 +145,7 @@ class _VendorMoreScreenState extends ConsumerState<VendorMoreScreen> {
           ),
         ),
         // Organizers opening Business already have these on their own More screen.
+        if (!widget.embedded) const SliverToBoxAdapter(child: FingerprintSection()),
         if (!widget.embedded) const SliverToBoxAdapter(child: LegalSection()),
         if (!widget.embedded && user != null) ...[
           SliverToBoxAdapter(

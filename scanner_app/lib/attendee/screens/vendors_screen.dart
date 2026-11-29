@@ -9,7 +9,9 @@ import '../widgets/attendee_widgets.dart';
 import 'vendor_detail_screen.dart';
 import 'venue_detail_screen.dart';
 
-/// Marketplace browsing: vendors (by category) and venues (by type).
+/// Marketplace browsing, one list like the website: All · Venues · each
+/// vendor category. "All" mixes venues and vendors (featured first); Venues
+/// adds a venue-type row.
 class VendorsScreen extends ConsumerStatefulWidget {
   const VendorsScreen({super.key});
 
@@ -18,22 +20,46 @@ class VendorsScreen extends ConsumerStatefulWidget {
 }
 
 class _VendorsScreenState extends ConsumerState<VendorsScreen> {
-  bool _venues = false;
-  String _category = '';
+  static const _venuesChip = '__venues';
+
+  /// '' = all, [_venuesChip], or a vendor category slug.
+  String _chip = '';
+
+  /// Venue type, only under Venues.
   String _type = '';
   String _search = '';
   String _city = '';
   bool _cheapFirst = false;
+  final _searchCtrl = TextEditingController();
 
-  /// Cities of the loaded vendors or venues, for the city picker.
+  bool get _venuesOnly => _chip == _venuesChip;
+  String get _venueQuery => _venuesOnly ? _type : '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  /// Cities of everything loaded, for the city picker.
   List<String> get _cities {
-    final cities = _venues
-        ? [for (final v in ref.read(venuesProvider(_type)).valueOrNull ?? const <Venue>[]) v.city]
-        : [for (final v in ref.read(vendorsProvider(_category)).valueOrNull ?? const <Vendor>[]) v.city];
+    final cities = [
+      for (final v in ref.read(venuesProvider(_venueQuery)).valueOrNull ?? const <Venue>[]) v.city,
+      for (final v in ref.read(vendorsProvider('')).valueOrNull ?? const <Vendor>[]) v.city,
+    ];
     return {for (final c in cities) if (c.trim().isNotEmpty) c.trim()}.toList()..sort();
   }
 
   static String _cityOf(Object v) => (v is Vendor ? v.city : (v as Venue).city).trim();
+  static bool _featured(Object v) => v is Vendor ? v.isFeatured : (v as Venue).isFeatured;
+  static String _text(Object v) =>
+      v is Vendor ? '${v.businessName} ${v.categoryName} ${v.city}' : '${(v as Venue).name} ${v.typeLabel} ${v.city}';
+
+  /// Public starting price, or infinity (no price goes last).
+  static double _price(Object v) {
+    final p = v is Vendor ? (v.hidePrice ? 0.0 : v.startingPrice) : (v as Venue).priceFrom;
+    return p > 0 ? p : double.infinity;
+  }
 
   Future<void> _pickCity() async {
     final cities = _cities;
@@ -87,24 +113,13 @@ class _VendorsScreenState extends ConsumerState<VendorsScreen> {
       ]),
     );
   }
-  final _searchCtrl = TextEditingController();
-
-  @override
-  void dispose() {
-    _searchCtrl.dispose();
-    super.dispose();
-  }
 
   Future<void> _refresh() async {
+    ref.invalidate(vendorCategoriesProvider);
+    ref.invalidate(vendorsProvider(''));
+    ref.invalidate(venuesProvider(_venueQuery));
     try {
-      if (_venues) {
-        ref.invalidate(venuesProvider(_type));
-        await ref.read(venuesProvider(_type).future);
-      } else {
-        ref.invalidate(vendorCategoriesProvider);
-        ref.invalidate(vendorsProvider(_category));
-        await ref.read(vendorsProvider(_category).future);
-      }
+      await Future.wait([ref.read(vendorsProvider('').future), ref.read(venuesProvider(_venueQuery).future)]);
     } catch (_) {
       // Shown by the error state.
     }
@@ -126,20 +141,12 @@ class _VendorsScreenState extends ConsumerState<VendorsScreen> {
                 padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 12),
                 child: AppSearchField(
                   controller: _searchCtrl,
-                  hint: _venues ? 'Search venues, cities…' : 'Search vendors, services, cities…',
+                  hint: 'Search vendors, venues, cities…',
                   onChanged: (v) => setState(() => _search = v),
                 ),
               ),
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: gutter),
-                child: SegmentedControl<bool>(
-                  segments: const [Segment(false, 'Vendors'), Segment(true, 'Venues')],
-                  selected: _venues,
-                  onChanged: (v) => setState(() => _venues = v),
-                ),
-              ),
-              const SizedBox(height: 6),
-              _venues ? _typePills(gutter) : _categoryPills(gutter),
+              _chipRow(gutter),
+              if (_venuesOnly) ...[const SizedBox(height: 6), _typePills(gutter)],
               _filterBar(gutter),
               const SizedBox(height: 10),
             ]),
@@ -149,30 +156,42 @@ class _VendorsScreenState extends ConsumerState<VendorsScreen> {
           final gutter = AppScaffold.gutterFor(c.crossAxisExtent);
           return SliverPadding(
             padding: EdgeInsets.symmetric(horizontal: gutter),
-            sliver: _venues ? _venueList() : _vendorList(),
+            sliver: _list(),
           );
         }),
       ],
     );
   }
 
-  List<T> _match<T>(List<T> list, String Function(T) text) {
-    final q = _search.trim().toLowerCase();
-    var out = [
-      for (final v in list)
-        if ((q.isEmpty || text(v).toLowerCase().contains(q)) &&
-            (_city.isEmpty || _cityOf(v as Object) == _city))
-          v,
-    ];
-    if (_cheapFirst) {
-      // Listings without a public price go last
-      double price(T v) {
-        final p = v is Vendor ? (v.hidePrice ? 0.0 : v.startingPrice) : (v as Venue).priceFrom;
-        return p > 0 ? p : double.infinity;
-      }
-      out.sort((a, b) => price(a).compareTo(price(b)));
-    }
-    return out;
+  /// All · Venues · each vendor category that has vendors.
+  Widget _chipRow(double gutter) {
+    final cats = ref.watch(vendorCategoriesProvider).valueOrNull ?? const <VendorCategory>[];
+    return FilterPills<String>(
+      padding: EdgeInsets.symmetric(horizontal: gutter),
+      segments: [
+        const Segment('', 'All'),
+        const Segment(_venuesChip, 'Venues'),
+        for (final c in cats)
+          if (c.vendorsCount > 0) Segment(c.slug, c.name),
+      ],
+      selected: _chip,
+      onChanged: (v) => setState(() {
+        _chip = v;
+        _type = '';
+      }),
+    );
+  }
+
+  Widget _typePills(double gutter) {
+    return FilterPills<String>(
+      padding: EdgeInsets.symmetric(horizontal: gutter),
+      segments: [
+        const Segment('', 'All venues'),
+        for (final e in Venue.types.entries) Segment(e.key, e.value),
+      ],
+      selected: _type,
+      onChanged: (v) => setState(() => _type = v),
+    );
   }
 
   Widget _noMatch() => SliverToBoxAdapter(
@@ -206,67 +225,98 @@ class _VendorsScreenState extends ConsumerState<VendorsScreen> {
     );
   }
 
-  Widget _categoryPills(double gutter) {
-    final cats = ref.watch(vendorCategoriesProvider).valueOrNull ?? const <VendorCategory>[];
-    if (cats.isEmpty) return const SizedBox.shrink();
-    return FilterPills<String>(
-      padding: EdgeInsets.symmetric(horizontal: gutter),
-      segments: [
-        const Segment('', 'All'),
-        for (final c in cats)
-          if (c.vendorsCount > 0) Segment(c.slug, c.name),
-      ],
-      selected: _category,
-      onChanged: (v) => setState(() => _category = v),
-    );
-  }
+  Widget _list() {
+    final vendorsAsync = ref.watch(vendorsProvider(''));
+    final venuesAsync = ref.watch(venuesProvider(_venueQuery));
+    final needVendors = !_venuesOnly, needVenues = _chip.isEmpty || _venuesOnly;
+    final vendors = vendorsAsync.valueOrNull;
+    final venues = venuesAsync.valueOrNull;
 
-  Widget _typePills(double gutter) {
-    return FilterPills<String>(
-      padding: EdgeInsets.symmetric(horizontal: gutter),
-      segments: [
-        const Segment('', 'All'),
-        for (final e in Venue.types.entries) Segment(e.key, e.value),
-      ],
-      selected: _type,
-      onChanged: (v) => setState(() => _type = v),
-    );
-  }
-
-  Widget _vendorList() {
-    final async = ref.watch(vendorsProvider(_category));
-    final list = async.valueOrNull;
-    if (list == null) {
+    // Wait for what this chip shows; an error only blocks when nothing else loaded.
+    final vendorsFailed = needVendors && vendors == null && vendorsAsync.hasError;
+    final venuesFailed = needVenues && venues == null && venuesAsync.hasError;
+    final waiting = (needVendors && vendors == null && !vendorsFailed) || (needVenues && venues == null && !venuesFailed);
+    if (waiting) return const SliverToBoxAdapter(child: LoadingList(rows: 4));
+    if ((!needVendors || vendorsFailed) && (!needVenues || venuesFailed)) {
       return SliverToBoxAdapter(
-        child: async.hasError
-            ? AsyncErrorView(
-                title: "Couldn't load vendors",
-                error: async.error!,
-                onRetry: () => ref.invalidate(vendorsProvider(_category)),
-              )
-            : const LoadingList(rows: 4),
-      );
-    }
-    if (list.isEmpty) {
-      return SliverToBoxAdapter(
-        child: EmptyState(
-          icon: Icons.storefront_outlined,
-          title: _category.isEmpty ? 'No vendors yet' : 'No vendors in this category',
-          message: 'Sound, photo, decoration and catering businesses show up here once they are listed.',
-          actionLabel: _category.isEmpty ? null : 'Show all',
-          onAction: _category.isEmpty ? null : () => setState(() => _category = ''),
+        child: AsyncErrorView(
+          title: "Couldn't load vendors",
+          error: (vendorsFailed ? vendorsAsync.error : venuesAsync.error)!,
+          onRetry: _refresh,
         ),
       );
     }
-    final shown = _match(list, (v) => '${v.businessName} ${v.categoryName} ${v.city}');
+
+    final all = <Object>[
+      if (needVenues) ...?venues,
+      if (needVendors)
+        for (final v in vendors ?? const <Vendor>[])
+          if (_chip.isEmpty || v.categorySlug == _chip) v,
+    ];
+    if (all.isEmpty) {
+      return SliverToBoxAdapter(
+        child: EmptyState(
+          icon: _venuesOnly ? Icons.location_city_outlined : Icons.storefront_outlined,
+          title: _chip.isEmpty
+              ? 'No vendors or venues yet'
+              : _venuesOnly
+                  ? (_type.isEmpty ? 'No venues yet' : 'No venues of this type')
+                  : 'No vendors in this category',
+          message: 'Venues, sound, photo, decoration and catering businesses show up here once they are listed.',
+          actionLabel: _chip.isEmpty && _type.isEmpty ? null : 'Show all',
+          onAction: _chip.isEmpty && _type.isEmpty
+              ? null
+              : () => setState(() {
+                    _chip = '';
+                    _type = '';
+                  }),
+        ),
+      );
+    }
+
+    final q = _search.trim().toLowerCase();
+    final shown = [
+      for (final v in all)
+        if ((q.isEmpty || _text(v).toLowerCase().contains(q)) && (_city.isEmpty || _cityOf(v) == _city)) v,
+    ];
     if (shown.isEmpty) return _noMatch();
+    // Featured first, venues and vendors alike (sort is stable, so the server's order stays within each group)
+    final indexed = shown.indexed.toList()
+      ..sort((a, b) {
+        if (_cheapFirst) {
+          final byPrice = _price(a.$2).compareTo(_price(b.$2));
+          if (byPrice != 0) return byPrice;
+        }
+        final byFeatured = (_featured(b.$2) ? 1 : 0) - (_featured(a.$2) ? 1 : 0);
+        return byFeatured != 0 ? byFeatured : a.$1.compareTo(b.$1);
+      });
+    final sorted = [for (final e in indexed) e.$2];
+
     return _grid(
-      itemCount: shown.length,
+      itemCount: sorted.length,
       itemBuilder: (context, i) {
-        final v = shown[i];
+        final item = sorted[i];
+        if (item is Venue) {
+          return MarketCard(
+            imageUrl: item.images.firstOrNull,
+            icon: Icons.location_city_rounded,
+            title: item.name,
+            subtitle: item.typeLabel,
+            city: item.city,
+            rating: item.rating,
+            reviews: item.reviewCount,
+            price: item.priceFrom > 0 ? '${formatRupees(item.priceFrom)}/day' : null,
+            verified: item.isVerified,
+            featured: item.isFeatured,
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => VenueDetailScreen(id: item.id, preview: item)),
+            ),
+          );
+        }
+        final v = item as Vendor;
         return MarketCard(
           imageUrl: v.images.firstOrNull,
-          icon: Icons.storefront_rounded,
+          icon: vendorCategoryIcon(v.categoryName),
           title: v.businessName,
           subtitle: v.categoryName,
           city: v.city,
@@ -277,56 +327,6 @@ class _VendorsScreenState extends ConsumerState<VendorsScreen> {
           featured: v.isFeatured,
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute(builder: (_) => VendorDetailScreen(id: v.id, preview: v)),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _venueList() {
-    final async = ref.watch(venuesProvider(_type));
-    final list = async.valueOrNull;
-    if (list == null) {
-      return SliverToBoxAdapter(
-        child: async.hasError
-            ? AsyncErrorView(
-                title: "Couldn't load venues",
-                error: async.error!,
-                onRetry: () => ref.invalidate(venuesProvider(_type)),
-              )
-            : const LoadingList(rows: 4),
-      );
-    }
-    if (list.isEmpty) {
-      return SliverToBoxAdapter(
-        child: EmptyState(
-          icon: Icons.location_city_outlined,
-          title: _type.isEmpty ? 'No venues yet' : 'No venues of this type',
-          message: 'Party palaces, halls and resorts show up here once they are listed.',
-          actionLabel: _type.isEmpty ? null : 'Show all',
-          onAction: _type.isEmpty ? null : () => setState(() => _type = ''),
-        ),
-      );
-    }
-    final shown = _match(list, (v) => '${v.name} ${v.typeLabel} ${v.city}');
-    if (shown.isEmpty) return _noMatch();
-    return _grid(
-      itemCount: shown.length,
-      itemBuilder: (context, i) {
-        final v = shown[i];
-        return MarketCard(
-          imageUrl: v.images.firstOrNull,
-          icon: Icons.location_city_rounded,
-          title: v.name,
-          subtitle: v.typeLabel,
-          city: v.city,
-          rating: v.rating,
-          reviews: v.reviewCount,
-          price: v.priceFrom > 0 ? '${formatRupees(v.priceFrom)}/day' : null,
-          verified: v.isVerified,
-          featured: v.isFeatured,
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => VenueDetailScreen(id: v.id, preview: v)),
           ),
         );
       },

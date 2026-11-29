@@ -73,7 +73,21 @@ class AppSearchField extends StatelessWidget {
   final ValueChanged<String> onChanged;
   final VoidCallback? onClear;
   final String hint;
-  const AppSearchField({super.key, required this.controller, required this.onChanged, this.onClear, required this.hint});
+  final FocusNode? focusNode;
+
+  /// A tappable look-alike (Home): no keyboard, [onTap] opens the real search.
+  final bool readOnly;
+  final VoidCallback? onTap;
+  const AppSearchField({
+    super.key,
+    required this.controller,
+    required this.onChanged,
+    this.onClear,
+    required this.hint,
+    this.focusNode,
+    this.readOnly = false,
+    this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -87,6 +101,9 @@ class AppSearchField extends StatelessWidget {
         valueListenable: controller,
         builder: (context, value, _) => TextField(
           controller: controller,
+          focusNode: focusNode,
+          readOnly: readOnly,
+          onTap: onTap,
           onChanged: onChanged,
           textInputAction: TextInputAction.search,
           style: AppType.body(15),

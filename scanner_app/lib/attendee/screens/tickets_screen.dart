@@ -62,7 +62,7 @@ class _TicketsScreenState extends ConsumerState<TicketsScreen> {
                   : 'Find an event and register — your pass is saved on this phone and works offline.',
               actionLabel: _past ? null : 'Explore events',
               actionIcon: Icons.explore_rounded,
-              onAction: _past ? null : () => AttendeeShell.goTo(context, AttendeeShell.exploreTab),
+              onAction: _past ? null : () => AttendeeShell.goTo(context, AttendeeShell.eventsTab),
             ),
           )
         else

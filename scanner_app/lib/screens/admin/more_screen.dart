@@ -17,6 +17,7 @@ import '../../vendor/vendor_shell.dart';
 import 'event_tasks_screen.dart';
 import '../common/format.dart';
 import '../common/pickers.dart';
+import '../common/fingerprint_section.dart';
 import '../common/session.dart';
 import '../staff/staff_shell.dart' show AccountCard;
 import 'broadcast_sheet.dart';
@@ -239,6 +240,7 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
             ],
           ),
         ),
+        const SliverToBoxAdapter(child: FingerprintSection()),
         const SliverToBoxAdapter(child: LegalSection()),
         SliverToBoxAdapter(
           child: GroupedSection(

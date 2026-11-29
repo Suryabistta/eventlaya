@@ -66,6 +66,8 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Sign in to Eventlaya with Face ID instead of typing your password.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Save your event pass to Photos so you can show it at the gate.</string>
 </dict>

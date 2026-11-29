@@ -1,4 +1,5 @@
 import '../../core/api_client.dart';
+import '../../core/biometric_sign_in.dart';
 import 'package:printing/printing.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -229,6 +230,8 @@ class _ChangePasswordScreenState extends ConsumerState<ChangePasswordScreen> {
         currentPassword: hasPassword ? _current.text : null,
         newPassword: _new.text,
       );
+      final me = ref.read(authProvider).user;
+      if (me != null) await BiometricSignIn.updatePassword([me.email, me.phoneNumber], _new.text);
       await ref.read(authProvider.notifier).refreshMe();
       if (!mounted) return;
       AppToast.success(context, msg);
@@ -351,6 +354,7 @@ Future<void> deleteAccountFlow(BuildContext context, WidgetRef ref) async {
   final nav = Navigator.of(context, rootNavigator: true);
   AppToast.info(context, 'Your account was deleted');
   nav.pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const AttendeeShell()), (_) => false);
+  await BiometricSignIn.clear();
   await ref.read(authProvider.notifier).logout();
   ref.read(preferAttendeeViewProvider.notifier).state = false;
   ref.read(eventProvider.notifier).reset();
