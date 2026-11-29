@@ -56,8 +56,8 @@ class _AddPhoneScreenState extends ConsumerState<AddPhoneScreen> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                const Icon(Icons.phone_iphone_rounded, size: 44, color: AppColors.brand),
-                const SizedBox(height: 16),
+                const Center(child: Wordmark(size: 52)),
+                const SizedBox(height: 24),
                 const Text('Add your mobile number', textAlign: TextAlign.center, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
                 const Text('Every Eventlaya account needs one, so organizers and vendors can reach you. It isn’t shown publicly.',

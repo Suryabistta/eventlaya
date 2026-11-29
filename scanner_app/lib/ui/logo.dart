@@ -20,9 +20,9 @@ class LogoMark extends StatelessWidget {
   }
 }
 
-/// Eventlaya wordmark (इभेन्टलय). Uses the superadmin's Site logo when one is
-/// set, otherwise the built-in image. [tagline] only affects the built-in image
-/// (adds "Every Event, Every Voice"); the Site logo has no tagline variant.
+/// Eventlaya wordmark (इभेन्टलय). Uses the superadmin's Mobile app logo
+/// (Admin → Site logo) when one is set, otherwise the built-in image. [tagline]
+/// only affects the built-in image (adds "Every Event, Every Voice").
 class Wordmark extends StatelessWidget {
   final double size;
   final bool tagline;

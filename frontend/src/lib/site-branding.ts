@@ -7,6 +7,8 @@ export interface SiteBranding {
   logo_white: string
   /** Browser tab / home-screen icon (square); blank = the built-in favicon */
   icon?: string
+  /** Logo inside the mobile app (opening screen, sign-in); blank = the logo built into the app */
+  app_logo?: string
 }
 
 export const siteBrandingApi = {

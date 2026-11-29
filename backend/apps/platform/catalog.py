@@ -108,9 +108,12 @@ class SiteBrandingSerializer(serializers.ModelSerializer):
     def validate_icon(self, value):
         return safe_url(value, 'Icon')
 
+    def validate_app_logo(self, value):
+        return safe_url(value, 'App logo')
+
     class Meta:
         model = SiteBranding
-        fields = ['logo', 'logo_white', 'icon', 'updated_at']
+        fields = ['logo', 'logo_white', 'icon', 'app_logo', 'updated_at']
         read_only_fields = ['updated_at']
 
 

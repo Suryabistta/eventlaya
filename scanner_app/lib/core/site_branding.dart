@@ -5,7 +5,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'media_url.dart';
 import 'storage.dart';
 
-/// Eventlaya's own logo as set by the superadmin (Admin → Site logo).
+/// The mobile app logo as set by the superadmin (Admin → Site logo → Mobile app logo).
+/// It is separate from the website logo.
 ///
 /// The last known URL is kept on the device so the logo shows straight away
 /// (and offline); it is refreshed from the server on every app start.
@@ -13,7 +14,8 @@ import 'storage.dart';
 class SiteBranding {
   SiteBranding._();
 
-  static const _keyLogo = 'site_branding_logo';
+  static const _keyLogo = 'site_branding_app_logo';
+  static const _oldKeyLogo = 'site_branding_logo'; // 1.0.3 cached the website logo here
   static final ValueNotifier<String?> logo = ValueNotifier<String?>(null);
 
   /// Loads the cached logo, then refreshes it from the server in the background.
@@ -21,6 +23,7 @@ class SiteBranding {
     try {
       final p = await SharedPreferences.getInstance();
       await AppStorage.getServerUrl(); // primes serverUrlSync for mediaUrl()
+      await p.remove(_oldKeyLogo);
       logo.value = p.getString(_keyLogo);
     } catch (e) {
       debugPrint('Site branding cache error: $e');
@@ -37,7 +40,7 @@ class SiteBranding {
       final resp = await dio.get('$base/api/platform/site-branding/');
       final data = resp.data;
       if (data is! Map) return;
-      final url = mediaUrl(data['logo']);
+      final url = mediaUrl(data['app_logo']);
       final p = await SharedPreferences.getInstance();
       if (url == null) {
         await p.remove(_keyLogo);

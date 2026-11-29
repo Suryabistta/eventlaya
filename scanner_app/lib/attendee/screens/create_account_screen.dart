@@ -155,6 +155,10 @@ class _CreateAccountScreenState extends ConsumerState<CreateAccountScreen> {
             child: Form(
               key: _formKey,
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(4, 0, 4, 16),
+                  child: Align(alignment: Alignment.centerLeft, child: Wordmark(size: 40)),
+                ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(4, 0, 4, 20),
                   child: Text(

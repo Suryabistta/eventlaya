@@ -144,6 +144,18 @@ class SiteBrandingTests(PlatformTestBase):
         self.client.force_authenticate(None)
         self.assertEqual(self.client.get(self.URL).data['icon'], '/media/i.png')
 
+    def test_mobile_app_logo_is_separate_from_site_logo(self):
+        self.assertEqual(self.client.get(self.URL).data['app_logo'], '')
+        self.as_(self.org)
+        self.assertEqual(self.client.patch(self.URL, {'app_logo': '/media/a.png'}, format='json').status_code, status.HTTP_403_FORBIDDEN)
+        self.as_(self.admin)
+        self.assertEqual(self.client.patch(self.URL, {'app_logo': 'javascript:alert(1)'}, format='json').status_code, status.HTTP_400_BAD_REQUEST)
+        self.client.patch(self.URL, {'logo': '/media/site.png'}, format='json')
+        r = self.client.patch(self.URL, {'app_logo': '/media/a.png'}, format='json')
+        self.assertEqual((r.data['logo'], r.data['app_logo']), ('/media/site.png', '/media/a.png'))
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(self.URL).data['app_logo'], '/media/a.png')
+
 
 class EventCategoryTests(PlatformTestBase):
     URL = '/api/platform/event-categories/'

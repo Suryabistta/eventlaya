@@ -337,6 +337,8 @@ class SiteBranding(models.Model):
     logo_white = models.CharField(max_length=500, blank=True, help_text='Optional light version for dark backgrounds')
     # Browser tab / home-screen icon (square). Blank = the built-in favicon files.
     icon = models.CharField(max_length=500, blank=True, help_text='Square image URL from /api/uploads/ (PNG, at least 512 × 512)')
+    # Logo inside the mobile app (opening screen, sign-in). Blank = the logo built into the app.
+    app_logo = models.CharField(max_length=500, blank=True, help_text='Image URL from /api/uploads/ for the mobile app (wide, transparent PNG)')
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
