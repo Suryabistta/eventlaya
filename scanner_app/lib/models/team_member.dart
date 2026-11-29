@@ -7,9 +7,18 @@ class TeamMember {
   final String lastName;
   final String email;
   final String phone;
+
+  final String _signInId;
   final bool isActive;
   final String? dateJoined;
   final String? lastLogin;
+
+  /// `team` (long-term, until removed) or `temporary` (event-only staff).
+  final String access;
+
+  /// Temporary staff: when their sign-in stops (local time).
+  final DateTime? accessUntil;
+  final bool accessEnded;
   final List<TeamAssignment> assignments;
 
   const TeamMember({
@@ -19,17 +28,30 @@ class TeamMember {
     required this.lastName,
     required this.email,
     required this.phone,
+    String signInId = '',
     required this.isActive,
     this.dateJoined,
     this.lastLogin,
+    this.access = 'team',
+    this.accessUntil,
+    this.accessEnded = false,
     this.assignments = const [],
-  });
+  }) : _signInId = signInId;
 
-  /// Best label for the member: full name, else the email.
+  /// What they type to sign in: their email, or their mobile number when they were added by mobile.
+  String get signInId => _signInId.isNotEmpty ? _signInId : (email.isNotEmpty ? email : phone);
+
+  bool get isTemporary => access == 'temporary' || accessUntil != null;
+
+  /// Best label for the member: full name, else the email, else the mobile number.
   String get displayName {
     final n = name.trim().isNotEmpty ? name.trim() : '$firstName $lastName'.trim();
-    return n.isNotEmpty ? n : email;
+    if (n.isNotEmpty) return n;
+    return email.isNotEmpty ? email : phone;
   }
+
+  /// Email, or the mobile number for members added by mobile.
+  String get contactLine => email.isNotEmpty ? email : phone;
 
   List<TeamAssignment> get activeAssignments => assignments.where((a) => a.isActive).toList();
 
@@ -49,9 +71,13 @@ class TeamMember {
       lastName: json['last_name']?.toString() ?? '',
       email: json['email']?.toString() ?? '',
       phone: json['phone']?.toString() ?? '',
+      signInId: json['sign_in_id']?.toString() ?? '',
       isActive: json['is_active'] != false,
       dateJoined: json['date_joined']?.toString(),
       lastLogin: json['last_login']?.toString(),
+      access: json['access']?.toString() ?? 'team',
+      accessUntil: DateTime.tryParse(json['access_until']?.toString() ?? '')?.toLocal(),
+      accessEnded: json['access_ended'] == true,
       assignments: raw is List
           ? raw.whereType<Map>().map((a) => TeamAssignment.fromJson(Map<String, dynamic>.from(a))).toList()
           : const [],

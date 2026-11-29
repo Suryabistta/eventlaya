@@ -2,21 +2,32 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { formatDate } from '@/lib/dates'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { DoorOpen, KeyRound, Pencil, Search, Trash2, UserCheck, UserPlus, UserX, UsersRound } from 'lucide-react'
-import { TEAM_KEY, teamApi, type TeamMember, type TeamMemberUpdate } from '@/lib/team'
-import { Badge, Button, Card, EmptyState, ErrorState, IconButton, Input, Modal, PageHeader, Skeleton, useToast } from '@/components/ui'
+import { CalendarClock, DoorOpen, KeyRound, Pencil, Search, Trash2, UserCheck, UserPlus, UserX, UsersRound } from 'lucide-react'
+import {
+  defaultAccessUntil,
+  fmtAccessUntil,
+  TEAM_KEY,
+  teamApi,
+  toLocalInput,
+  type StaffAccess,
+  type TeamMember,
+  type TeamMemberUpdate,
+} from '@/lib/team'
+import { isEmail, isMobileNumber } from '@/lib/gates'
+import { useCurrentEvent } from '@/lib/event-context'
+import { useModuleEnabled } from '@/lib/modules'
+import { Badge, Button, Card, EmptyState, ErrorState, IconButton, Input, Modal, PageHeader, Select, Skeleton, useToast } from '@/components/ui'
 import { StaffCredentialsModal, type StaffCredentials } from '@/components/StaffCredentialsModal'
 import { cn } from '@/lib/utils'
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong. Try again.')
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-const displayName = (m: TeamMember) => m.name?.trim() || [m.first_name, m.last_name].filter(Boolean).join(' ') || m.email
+const displayName = (m: TeamMember) => m.name?.trim() || [m.first_name, m.last_name].filter(Boolean).join(' ') || m.sign_in_id
 
 const initials = (m: TeamMember) => {
   const parts = [m.first_name, m.last_name].filter(Boolean)
   if (parts.length) return parts.map((p) => p[0]).join('').slice(0, 2).toUpperCase()
-  return m.email.slice(0, 2).toUpperCase()
+  return (m.email || m.phone || '?').slice(0, 2).toUpperCase()
 }
 
 const lastSignIn = (iso: string | null) => {
@@ -35,6 +46,7 @@ export const TeamPage: React.FC = () => {
   const [query, setQuery] = useState('')
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<TeamMember | null>(null)
+  const [accessOf, setAccessOf] = useState<TeamMember | null>(null)
   const [credentials, setCredentials] = useState<StaffCredentials | null>(null)
 
   useEffect(() => {
@@ -44,7 +56,7 @@ export const TeamPage: React.FC = () => {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return team
-    return team.filter((m) => displayName(m).toLowerCase().includes(q) || m.email.toLowerCase().includes(q))
+    return team.filter((m) => displayName(m).toLowerCase().includes(q) || m.email.toLowerCase().includes(q) || m.phone.includes(q))
   }, [team, query])
 
   const activeCount = team.filter((m) => m.is_active).length
@@ -55,8 +67,8 @@ export const TeamPage: React.FC = () => {
         title="Team members"
         description={
           team.length
-            ? `${activeCount} active staff member${activeCount === 1 ? '' : 's'}. Add people here, then put them on a gate in Gates & staff.`
-            : 'The people who scan tickets at your gates.'
+            ? `${activeCount} active staff member${activeCount === 1 ? '' : 's'}. Team members stay until you remove them; temporary staff lose access when their event is over.`
+            : 'The people who check guests in at your events, for the long term or for one event.'
         }
         actions={
           <Button icon={<UserPlus className="h-4 w-4" aria-hidden />} onClick={() => setAdding(true)}>
@@ -80,7 +92,7 @@ export const TeamPage: React.FC = () => {
             title="No staff yet"
             description={
               <>
-                Add the people who will scan tickets. Each gets a sign-in for the Eventlaya Scanner app. Then assign them to a gate on{' '}
+                Add the people who will check guests in, by mobile number or email. We text them how to sign in to the Eventlaya app. Add them for the long term, or just for one event. Then put them on a gate on{' '}
                 <Link to="/app/gates" className="font-semibold text-brand-700 underline underline-offset-2 hover:text-brand-800">
                   Gates & staff
                 </Link>{' '}
@@ -107,7 +119,7 @@ export const TeamPage: React.FC = () => {
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search by name or email"
+                placeholder="Search by name, mobile or email"
                 className="block h-[38px] w-full rounded-[10px] border border-ink-200 bg-white pl-9 pr-3 text-sm text-ink-900 placeholder:text-ink-400 shadow-2xs hover:border-ink-300 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
               />
             </div>
@@ -118,7 +130,7 @@ export const TeamPage: React.FC = () => {
               <EmptyState
                 icon={<Search className="h-6 w-6" aria-hidden />}
                 title="No one matches"
-                description={`No staff member's name or email contains “${query.trim()}”.`}
+                description={`No staff member's name, mobile or email contains “${query.trim()}”.`}
                 action={
                   <Button variant="secondary" onClick={() => setQuery('')}>
                     Clear search
@@ -130,7 +142,7 @@ export const TeamPage: React.FC = () => {
             <Card>
               <ul className="divide-y divide-ink-100" aria-label="Staff members">
                 {filtered.map((m) => (
-                  <MemberRow key={m.id} member={m} onEdit={() => setEditing(m)} onCredentials={setCredentials} />
+                  <MemberRow key={m.id} member={m} onEdit={() => setEditing(m)} onAccess={() => setAccessOf(m)} onCredentials={setCredentials} />
                 ))}
               </ul>
             </Card>
@@ -148,6 +160,7 @@ export const TeamPage: React.FC = () => {
         }}
       />
       <EditMemberModal member={editing} onClose={() => setEditing(null)} />
+      <AccessModal member={accessOf} onClose={() => setAccessOf(null)} />
       <StaffCredentialsModal credentials={credentials} onClose={() => setCredentials(null)} />
     </div>
   )
@@ -155,11 +168,12 @@ export const TeamPage: React.FC = () => {
 
 /* ------------------------------------------------------------------ */
 
-const MemberRow: React.FC<{ member: TeamMember; onEdit: () => void; onCredentials: (c: StaffCredentials) => void }> = ({
-  member: m,
-  onEdit,
-  onCredentials,
-}) => {
+const MemberRow: React.FC<{
+  member: TeamMember
+  onEdit: () => void
+  onAccess: () => void
+  onCredentials: (c: StaffCredentials) => void
+}> = ({ member: m, onEdit, onAccess, onCredentials }) => {
   const toast = useToast()
   const qc = useQueryClient()
   const name = displayName(m)
@@ -173,7 +187,9 @@ const MemberRow: React.FC<{ member: TeamMember; onEdit: () => void; onCredential
     mutationFn: (body: TeamMemberUpdate) => teamApi.update(m.id, body),
     onSuccess: (res, body) => {
       if (body.reset_password && res.temporary_password) {
-        onCredentials({ email: res.email, password: res.temporary_password, name, reason: 'reset' })
+        onCredentials({ signInId: res.sign_in_id, password: res.temporary_password, name, reason: 'reset', smsTo: res.sms_sent ? res.phone : undefined })
+      } else if (body.access === 'team') {
+        toast.success(`${name} is now on your team`, 'They keep access until you remove them.')
       } else if ('is_active' in body) {
         toast.success(body.is_active ? `${name} reactivated` : `${name} deactivated`, body.is_active ? 'They can sign in and scan again.' : 'They can no longer sign in or scan.')
       }
@@ -207,7 +223,9 @@ const MemberRow: React.FC<{ member: TeamMember; onEdit: () => void; onCredential
   const confirmReset = async () => {
     const ok = await toast.confirm({
       title: `Reset ${name}'s password?`,
-      description: 'Their current password stops working right away. You’ll get a new temporary password to give them.',
+      description: m.phone
+        ? 'Their current password stops working right away. We’ll text the new one to their mobile and show it to you.'
+        : 'Their current password stops working right away. You’ll get a new temporary password to give them.',
       confirmLabel: 'Reset password',
     })
     if (ok) update.mutate({ reset_password: true })
@@ -226,6 +244,7 @@ const MemberRow: React.FC<{ member: TeamMember; onEdit: () => void; onCredential
   }
 
   const busy = update.isPending || remove.isPending
+  const tempOn = useModuleEnabled('temp_staff')
 
   return (
     <li className={cn('flex flex-col gap-4 px-4 py-4 sm:px-5 lg:flex-row lg:items-start', !m.is_active && 'bg-ink-50')}>
@@ -243,19 +262,27 @@ const MemberRow: React.FC<{ member: TeamMember; onEdit: () => void; onCredential
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <p className="truncate font-semibold text-ink-900">{name}</p>
-              {m.is_active ? (
-                <Badge tone="success" dot>
-                  Active
-                </Badge>
-              ) : (
+              {!m.is_active ? (
                 <Badge tone="warning" dot>
                   Deactivated
                 </Badge>
+              ) : m.access_ended ? (
+                <Badge tone="danger" dot>
+                  Access ended
+                </Badge>
+              ) : (
+                <Badge tone="success" dot>
+                  Active
+                </Badge>
+              )}
+              {m.access === 'temporary' ? (
+                <Badge tone="warning">{m.access_ended ? 'Temporary' : `Temporary until ${fmtAccessUntil(m.access_until!)}`}</Badge>
+              ) : (
+                <Badge tone="neutral">Team member</Badge>
               )}
             </div>
             <p className="mt-0.5 truncate text-sm text-ink-500">
-              {m.email}
-              {m.phone && <span className="text-ink-400"> · {m.phone}</span>}
+              {[m.phone, m.email].filter(Boolean).join(' · ')}
             </p>
           </div>
 
@@ -278,7 +305,7 @@ const MemberRow: React.FC<{ member: TeamMember; onEdit: () => void; onCredential
                 >
                   <DoorOpen className="h-3.5 w-3.5 shrink-0 text-ink-400" aria-hidden />
                   <span className="truncate">
-                    <span className="font-medium text-ink-800">{a.event_title}</span> · {a.gate_id ? a.gate_name : 'No gate'}
+                    <span className="font-medium text-ink-800">{a.event_title}</span> · {a.gate_id ? a.gate_name : 'Any gate'}
                   </span>
                 </li>
               ))}
@@ -293,6 +320,11 @@ const MemberRow: React.FC<{ member: TeamMember; onEdit: () => void; onCredential
         <Button variant="ghost" size="sm" icon={<Pencil className="h-4 w-4" aria-hidden />} onClick={onEdit} disabled={busy} aria-label={`Edit ${name}`}>
           Edit
         </Button>
+        {(m.access === 'temporary' || tempOn) && (
+          <Button variant="ghost" size="sm" icon={<CalendarClock className="h-4 w-4" aria-hidden />} onClick={onAccess} disabled={busy} aria-label={`Access for ${name}`}>
+            Access
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="sm"
@@ -326,7 +358,15 @@ const MemberRow: React.FC<{ member: TeamMember; onEdit: () => void; onCredential
 
 /* ------------------------------------------------------------------ */
 
-type FormErrors = Partial<Record<'email' | 'password' | 'first_name', string>>
+type FormErrors = Partial<Record<'phone' | 'email' | 'password' | 'event' | 'until', string>>
+
+/** Events a temporary member can help with: not ended or cancelled, newest first as listed. */
+const useOpenEvents = () => {
+  const { events, currentEvent } = useCurrentEvent()
+  const open = events.filter((e) => e.phase !== 'ended' && e.phase !== 'cancelled' && e.status !== 'completed' && e.status !== 'cancelled')
+  const preferred = currentEvent && open.some((e) => e.id === currentEvent.id) ? currentEvent : open[0]
+  return { open, preferred }
+}
 
 const AddMemberModal: React.FC<{
   open: boolean
@@ -336,16 +376,32 @@ const AddMemberModal: React.FC<{
 }> = ({ open, onClose, existing, onCreated }) => {
   const toast = useToast()
   const qc = useQueryClient()
-  const blank = { first_name: '', last_name: '', email: '', phone: '', password: '' }
+  const tempOn = useModuleEnabled('temp_staff')
+  const { open: openEvents, preferred } = useOpenEvents()
+  const blank = { first_name: '', last_name: '', phone: '', email: '', password: '' }
   const [form, setForm] = useState(blank)
+  const [access, setAccess] = useState<StaffAccess>('team')
+  const [eventId, setEventId] = useState('')
+  const [until, setUntil] = useState('')
+  const [untilTouched, setUntilTouched] = useState(false)
   const [errors, setErrors] = useState<FormErrors>({})
+  const event = openEvents.find((e) => e.id === eventId)
 
   useEffect(() => {
     if (open) {
       setForm(blank)
       setErrors({})
+      setAccess('team')
+      setEventId(preferred?.id ?? '')
+      setUntilTouched(false)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
+
+  // Access ends 12 hours after the chosen event, until the organizer picks a time themselves
+  useEffect(() => {
+    if (!untilTouched) setUntil(event ? toLocalInput(defaultAccessUntil(event)) : '')
+  }, [event, untilTouched])
 
   const set = (k: keyof typeof blank) => (e: React.ChangeEvent<HTMLInputElement>) => {
     setForm((f) => ({ ...f, [k]: e.target.value }))
@@ -353,19 +409,26 @@ const AddMemberModal: React.FC<{
   }
 
   const create = useMutation({
-    mutationFn: () =>
-      teamApi.create({
-        email: form.email.trim(),
+    mutationFn: () => {
+      const temporary = tempOn && access === 'temporary'
+      return teamApi.create({
+        phone: form.phone.trim() || undefined,
+        email: form.email.trim() || undefined,
         first_name: form.first_name.trim() || undefined,
         last_name: form.last_name.trim() || undefined,
-        phone: form.phone.trim() || undefined,
         password: form.password || undefined,
-      }),
+        access: temporary ? 'temporary' : 'team',
+        event_id: temporary && eventId ? eventId : undefined,
+        access_until: temporary && (untilTouched || !eventId) && until ? new Date(until).toISOString() : undefined,
+      })
+    },
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: TEAM_KEY })
+      void qc.invalidateQueries({ queryKey: ['staffAssignments'] })
+      void qc.invalidateQueries({ queryKey: ['gates'] })
       const name = displayName(res)
       if (res.temporary_password) {
-        onCreated({ email: res.email, password: res.temporary_password, name, reason: 'created' })
+        onCreated({ signInId: res.sign_in_id, password: res.temporary_password, name, reason: 'created', smsTo: res.sms_sent ? res.phone : undefined })
       } else {
         toast.success(
           res.message || `${name} added to your team`,
@@ -376,19 +439,30 @@ const AddMemberModal: React.FC<{
     },
     onError: (e) => {
       const msg = errText(e)
-      if (/email/i.test(msg)) setErrors({ email: msg })
+      if (/mobile/i.test(msg)) setErrors({ phone: msg })
+      else if (/email/i.test(msg)) setErrors({ email: msg })
       else if (/password/i.test(msg)) setErrors({ password: msg })
+      else if (/access|future|event/i.test(msg)) setErrors({ until: msg })
       toast.error("Couldn't add staff member", msg)
     },
   })
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
+    const phone = form.phone.trim()
     const email = form.email.trim()
     const next: FormErrors = {}
-    if (!EMAIL_RE.test(email)) next.email = 'Enter an email like name@example.com.'
-    else if (existing.some((m) => m.email.toLowerCase() === email.toLowerCase())) next.email = 'This person is already on your team.'
+    if (!phone && !email) next.phone = 'Enter their mobile number (or an email below).'
+    else if (phone && !isMobileNumber(phone)) next.phone = 'Enter a 10-digit mobile number starting with 98 or 97.'
+    if (email && !isEmail(email)) next.email = 'Enter an email like name@example.com, or leave it blank.'
+    const digits = phone.replace(/\D/g, '').slice(-10)
+    if (!next.phone && phone && existing.some((m) => m.phone.replace(/\D/g, '').slice(-10) === digits)) next.phone = 'This person is already on your team.'
+    if (!next.email && email && existing.some((m) => m.email.toLowerCase() === email.toLowerCase())) next.email = 'This person is already on your team.'
     if (form.password && form.password.length < 8) next.password = 'Use at least 8 characters, or leave it blank.'
+    if (tempOn && access === 'temporary') {
+      if (!eventId && !until) next.event = 'Pick the event they are helping with, or when their access ends.'
+      if (until && new Date(until).getTime() <= Date.now()) next.until = 'Pick a time in the future.'
+    }
     setErrors(next)
     if (Object.keys(next).length === 0) create.mutate()
   }
@@ -398,7 +472,7 @@ const AddMemberModal: React.FC<{
       open={open}
       onClose={onClose}
       title="Add staff member"
-      description="They’ll sign in to the Eventlaya Scanner app with this email."
+      description="They sign in to the Eventlaya app with their mobile number. We text them a password."
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
@@ -416,16 +490,93 @@ const AddMemberModal: React.FC<{
           <Input label="Last name" value={form.last_name} onChange={set('last_name')} autoComplete="off" maxLength={150} />
         </div>
         <Input
+          label="Mobile number"
+          type="tel"
+          inputMode="tel"
+          placeholder="98XXXXXXXX"
+          value={form.phone}
+          onChange={set('phone')}
+          error={errors.phone}
+          hint="We text the sign-in details to this number."
+          autoComplete="off"
+          maxLength={20}
+        />
+        <Input
           label="Email"
           type="email"
-          required
-          placeholder="name@example.com"
+          placeholder="Optional"
           value={form.email}
           onChange={set('email')}
           error={errors.email}
           autoComplete="off"
         />
-        <Input label="Phone" type="tel" placeholder="Optional" value={form.phone} onChange={set('phone')} autoComplete="off" maxLength={20} />
+
+        {tempOn && (
+          <fieldset className="space-y-2">
+            <legend className="mb-1.5 text-sm font-medium text-ink-800">How long?</legend>
+            {(
+              [
+                ['team', 'Team member', 'Works at any of your events and keeps access until you remove them.'],
+                ['temporary', 'Temporary', 'For one event: their sign-in stops by itself when it’s over.'],
+              ] as const
+            ).map(([key, label, hint]) => (
+              <label
+                key={key}
+                className={cn(
+                  'flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors',
+                  access === key ? 'border-brand-500 bg-brand-50/60' : 'border-ink-200 hover:bg-ink-50',
+                )}
+              >
+                <input
+                  type="radio"
+                  name="staff-access"
+                  checked={access === key}
+                  onChange={() => setAccess(key)}
+                  className="mt-0.5 h-4 w-4 shrink-0 border-ink-300 text-brand-600 focus:ring-brand-500/30"
+                />
+                <span>
+                  <span className="block text-sm font-semibold text-ink-900">{label}</span>
+                  <span className="block text-xs text-ink-500">{hint}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        )}
+
+        {tempOn && access === 'temporary' && (
+          <div className="space-y-4 rounded-xl border border-ink-200 bg-ink-50 p-3">
+            <Select
+              label="Event"
+              value={eventId}
+              onChange={(e) => {
+                setEventId(e.target.value)
+                setErrors((er) => ({ ...er, event: undefined }))
+              }}
+              error={errors.event}
+              hint={eventId ? 'They are put on this event straight away and can scan at any gate.' : undefined}
+            >
+              <option value="">No event (pick an end time)</option>
+              {openEvents.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.title}
+                </option>
+              ))}
+            </Select>
+            <Input
+              label="Access ends"
+              type="datetime-local"
+              value={until}
+              onChange={(e) => {
+                setUntil(e.target.value)
+                setUntilTouched(true)
+                setErrors((er) => ({ ...er, until: undefined }))
+              }}
+              error={errors.until}
+              hint={eventId && !untilTouched ? '12 hours after the event ends. Change it if you need.' : undefined}
+            />
+          </div>
+        )}
+
         <Input
           label="Password"
           type="text"
@@ -433,10 +584,102 @@ const AddMemberModal: React.FC<{
           value={form.password}
           onChange={set('password')}
           error={errors.password}
-          hint="Leave blank and we'll create a temporary password you can share with them."
+          hint="Leave blank and we'll create a temporary password."
           autoComplete="new-password"
         />
       </form>
+    </Modal>
+  )
+}
+
+/** Temporary or team member, and when a temporary member's access ends. */
+const AccessModal: React.FC<{ member: TeamMember | null; onClose: () => void }> = ({ member, onClose }) => {
+  const toast = useToast()
+  const qc = useQueryClient()
+  const tempOn = useModuleEnabled('temp_staff')
+  const { events } = useCurrentEvent()
+  const [until, setUntil] = useState('')
+  const [error, setError] = useState<string>()
+
+  useEffect(() => {
+    if (!member) return
+    setError(undefined)
+    if (member.access_until && !member.access_ended) {
+      setUntil(toLocalInput(member.access_until))
+      return
+    }
+    // Default: 12 hours after the last of their events, else tomorrow at this time
+    const theirs = events.filter((e) => member.assignments.some((a) => a.event_id === e.id))
+    const ends = theirs.map((e) => defaultAccessUntil(e).getTime()).filter((t) => t > Date.now())
+    setUntil(toLocalInput(new Date(ends.length ? Math.max(...ends) : Date.now() + 86_400_000)))
+  }, [member, events])
+
+  const save = useMutation({
+    mutationFn: (body: TeamMemberUpdate) => teamApi.update(member!.id, body),
+    onSuccess: (res, body) => {
+      toast.success(
+        body.access === 'team' ? `${displayName(res)} is now on your team` : `${displayName(res)}'s access ends ${fmtAccessUntil(res.access_until!)}`,
+        body.access === 'team' ? 'They keep access until you remove them.' : undefined,
+      )
+      void qc.invalidateQueries({ queryKey: TEAM_KEY })
+      void qc.invalidateQueries({ queryKey: ['staffAssignments'] })
+      onClose()
+    },
+    onError: (e) => setError(errText(e)),
+  })
+
+  const temporary = member?.access === 'temporary'
+  return (
+    <Modal
+      open={Boolean(member)}
+      onClose={onClose}
+      size="sm"
+      title={member ? `Access for ${displayName(member)}` : 'Access'}
+      description={
+        !member
+          ? undefined
+          : member.access_ended
+            ? 'Their access has ended. Pick a new end time to let them sign in again, or keep them on your team.'
+            : temporary
+              ? `Temporary: they can sign in until ${fmtAccessUntil(member.access_until!)}.`
+              : 'Team member: they keep access until you remove them.'
+      }
+      footer={
+        <>
+          {temporary && (
+            <Button variant="secondary" loading={save.isPending && save.variables?.access === 'team'} onClick={() => save.mutate({ access: 'team' })}>
+              Keep on team
+            </Button>
+          )}
+          {tempOn && (
+            <Button
+              loading={save.isPending && save.variables?.access === 'temporary'}
+              onClick={() => {
+                if (!until || new Date(until).getTime() <= Date.now()) return setError('Pick a time in the future.')
+                save.mutate({ access: 'temporary', access_until: new Date(until).toISOString() })
+              }}
+            >
+              {temporary ? 'Save end time' : 'Make temporary'}
+            </Button>
+          )}
+        </>
+      }
+    >
+      {tempOn ? (
+        <Input
+          label={temporary ? 'Access ends' : 'Make temporary: access ends'}
+          type="datetime-local"
+          value={until}
+          onChange={(e) => {
+            setUntil(e.target.value)
+            setError(undefined)
+          }}
+          error={error}
+          hint="After this, they can't sign in or scan. Their scan history stays."
+        />
+      ) : (
+        <p className="text-sm text-ink-600">Temporary staff are switched off for your account, so you can only keep them on your team.</p>
+      )}
     </Modal>
   )
 }
@@ -469,7 +712,7 @@ const EditMemberModal: React.FC<{ member: TeamMember | null; onClose: () => void
       open={Boolean(member)}
       onClose={onClose}
       title={member ? `Edit ${displayName(member)}` : 'Edit staff member'}
-      description={member?.email}
+      description={member?.sign_in_id}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
@@ -496,7 +739,7 @@ const EditMemberModal: React.FC<{ member: TeamMember | null; onClose: () => void
         </div>
         <Input label="Phone" type="tel" value={form.phone} onChange={set('phone')} maxLength={20} />
         <p className="text-xs text-ink-500">
-          Their email can't be changed here. Gate assignments are managed on{' '}
+          Their email can't be changed here. If they sign in with their mobile number, changing it changes their sign-in. Gate assignments are managed on{' '}
           <Link to="/app/gates" className="font-medium text-brand-700 underline-offset-2 hover:underline">
             Gates & staff
           </Link>

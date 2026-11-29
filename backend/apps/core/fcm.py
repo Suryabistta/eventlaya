@@ -100,7 +100,14 @@ def send_push_to_event_staff(event, title: str, body: str, data: Optional[dict] 
     """Send push notification to all active staff and organizer assigned to an event."""
     from apps.accounts.models import FCMToken
     
-    staff_users = list(event.staff_assignments.filter(is_active=True).values_list('staff_id', flat=True))
+    from django.db.models import Q
+    from django.utils import timezone
+    # Temporary staff whose access has ended no longer get the event's alerts
+    staff_users = list(
+        event.staff_assignments.filter(is_active=True)
+        .filter(Q(staff__staff_access_until__isnull=True) | Q(staff__staff_access_until__gt=timezone.now()))
+        .values_list('staff_id', flat=True)
+    )
     if event.organizer_id and event.organizer_id not in staff_users:
         staff_users.append(event.organizer_id)
         

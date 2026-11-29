@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../chat/chat_providers.dart';
 import '../../chat/chat_push.dart';
 import '../../chat/screens/chat_list_screen.dart';
+import '../../core/bs_date.dart';
 import '../../core/legal.dart';
 import '../../core/media_url.dart';
 import '../../core/offline_queue.dart';
@@ -364,9 +365,17 @@ class AccountCard extends StatelessWidget {
           subtitleWidget: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(user?.email ?? '', style: AppType.rowSubtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+              Text(user?.contactLine ?? '', style: AppType.rowSubtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
               if (user?.organizationName != null && user!.organizationName!.isNotEmpty)
                 Text(user!.organizationName!, style: AppType.rowSubtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+              // Temporary (event-only) staff: their sign-in stops by itself
+              if (user?.isStaff == true && user?.staffAccessUntil != null)
+                Text(
+                  'Access until ${BsDate.format('d MMM, h:mm a', user!.staffAccessUntil!)}',
+                  style: AppType.rowSubtitle.copyWith(color: AppColors.marigoldDark, fontWeight: FontWeight.w600),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
             ],
           ),
           trailing: StatusBadge(roleLabel, tone: Tone.brand, dot: false),

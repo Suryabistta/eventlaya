@@ -33,6 +33,7 @@ const GatesPage = lazyPage(() => import('./pages/GatesPage'), 'GatesPage')
 const TicketsPage = lazyPage(() => import('./pages/TicketsPage'), 'TicketsPage')
 const PrintedTicketsPage = lazyPage(() => import('./pages/PrintedTicketsPage'), 'PrintedTicketsPage')
 const TeamPage = lazyPage(() => import('./pages/TeamPage'), 'TeamPage')
+const AttendeesPage = lazyPage(() => import('./pages/AttendeesPage'), 'AttendeesPage')
 const VotingPage = lazyPage(() => import('./pages/VotingPage'), 'VotingPage')
 const PollBuilderPage = lazyPage(() => import('./pages/voting/PollBuilderPage'), 'PollBuilderPage')
 const PollResultsPage = lazyPage(() => import('./pages/voting/PollResultsPage'), 'PollResultsPage')
@@ -233,6 +234,7 @@ export const App: React.FC = () => {
                 <Route path="events/pageants" element={<Navigate to="/app/events?kind=pageant" replace />} />
                 <Route path="forms" element={organizer(<FormBuilderPage />)} />
                 <Route path="scanner" element={<RequireAuth roles={['organizer', 'staff', 'superadmin']}><GateScannerPage /></RequireAuth>} />
+                <Route path="attendees" element={organizer(<AttendeesPage />)} />
                 <Route path="gates" element={organizer(<GatesPage />)} />
                 <Route path="tickets" element={organizer(<TicketsPage />)} />
                 <Route path="printed-tickets" element={organizer(<PrintedTicketsPage />)} />

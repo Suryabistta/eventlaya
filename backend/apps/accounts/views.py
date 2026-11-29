@@ -30,8 +30,15 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
     SHORT_SESSION = SHORT_SESSION
 
     def validate(self, attrs):
+        from rest_framework.exceptions import AuthenticationFailed
+        from .phone_login import login_email_for
+        from .authentication import STAFF_ACCESS_ENDED
         remember = attrs.pop('remember', True)
+        # "Email or mobile number": a mobile number signs in to the account with that number and this password
+        attrs[self.username_field] = login_email_for(attrs.get(self.username_field, '').strip(), attrs.get('password'))
         data = super().validate(attrs)
+        if self.user.staff_access_ended():
+            raise AuthenticationFailed(STAFF_ACCESS_ENDED, code='staff_access_ended')
         if not remember:
             refresh = self.get_token(self.user)
             refresh.set_exp(lifetime=self.SHORT_SESSION)
@@ -57,6 +64,9 @@ class SessionAwareRefreshSerializer(TokenRefreshSerializer):
         user = get_user_model().objects.filter(pk=incoming.get('user_id')).first()
         if user and issued_before_revocation(incoming, user):
             raise InvalidToken('You were signed out. Sign in again.')
+        if user and user.staff_access_ended():
+            from .authentication import STAFF_ACCESS_ENDED
+            raise InvalidToken(STAFF_ACCESS_ENDED)
         data = super().validate(attrs)
         if 'refresh' in data:
             rotated = RefreshToken(data['refresh'])

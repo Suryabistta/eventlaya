@@ -5,7 +5,7 @@ from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .views import (
     EventViewSet, PublicEventListView, PublicEventDetailView, GateScanView,
-    GateStatsView, EventTicketListView, MyGateAssignmentView,
+    GateStatsView, GateScanLogListView, EventTicketListView, MyGateAssignmentView,
     StaffAssignmentManageView, EventBroadcastNotificationView,
     ExportAttendeesCSVView, ExportApplicationsCSVView, EventAnalyticsView, EventFundingView,
     EventTaskViewSet, EventGateListView, EventGateDetailView, EventPageView, PublicPassView
@@ -48,6 +48,7 @@ urlpatterns = [
     path('<uuid:event_id>/gates/<uuid:gate_id>/', EventGateDetailView.as_view(), name='event_gate_detail'),
     path('<uuid:event_id>/gate/scan/', GateScanView.as_view(), name='gate_scan'),
     path('<uuid:event_id>/gate/stats/', GateStatsView.as_view(), name='gate_stats'),
+    path('<uuid:event_id>/gate/logs/', GateScanLogListView.as_view(), name='gate_logs'),
     path('<uuid:event_id>/tickets/', EventTicketListView.as_view(), name='event_tickets'),
     path('<uuid:event_id>/broadcast/', EventBroadcastNotificationView.as_view(), name='event_broadcast'),
     path('<uuid:event_id>/export-attendees/', ExportAttendeesCSVView.as_view(), name='export_attendees_csv'),

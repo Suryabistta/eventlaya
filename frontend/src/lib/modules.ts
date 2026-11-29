@@ -30,6 +30,7 @@ export type ModuleSlug =
   | 'guest_management'
   | 'stage_schedule'
   | 'organizer_alerts'
+  | 'temp_staff'
   | 'sms'
 
 interface ModulesResponse {

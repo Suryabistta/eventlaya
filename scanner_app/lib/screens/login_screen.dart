@@ -11,7 +11,7 @@ import '../attendee/screens/create_account_screen.dart';
 import '../auth/social_sign_in.dart';
 import 'role_router.dart';
 
-/// Email sign-in. Opened as the app root (after a session expired) or pushed
+/// Email (or mobile number) sign-in. Opened as the app root (after a session expired) or pushed
 /// from the attendee app ("Sign in" on Profile, or when an action needs an
 /// account). When pushed, an attendee who signs in is popped back with
 /// `true`; organizers and gate staff always continue to their own app.
@@ -231,14 +231,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             children: [
                               FieldRow(
                                 controller: _emailCtrl,
-                                label: 'Email',
-                                icon: Icons.mail_outline_rounded,
+                                // Gate staff added by mobile number sign in with it (the server finds the account)
+                                label: 'Email or mobile number',
+                                icon: Icons.person_outline_rounded,
                                 keyboardType: TextInputType.emailAddress,
                                 textInputAction: TextInputAction.next,
-                                autofillHints: const [AutofillHints.email, AutofillHints.username],
+                                autofillHints: const [AutofillHints.email, AutofillHints.username, AutofillHints.telephoneNumber],
                                 validator: (v) {
-                                  if (v == null || v.trim().isEmpty) return 'Enter your email';
-                                  if (!v.contains('@')) return 'Enter a valid email';
+                                  final t = v?.trim() ?? '';
+                                  if (t.isEmpty) return 'Enter your email or mobile number';
+                                  if (!t.contains('@') && t.replaceAll(RegExp(r'\D'), '').length < 10) {
+                                    return 'Enter a valid email or 10-digit mobile number';
+                                  }
                                   return null;
                                 },
                               ),

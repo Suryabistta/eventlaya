@@ -5,14 +5,23 @@ import '../../ui/ui.dart';
 /// Shows a one-time temporary password for a staff account, with a copy
 /// button. Used after creating a team member, resetting a password, or when
 /// assigning someone to a gate creates their account.
+///
+/// [signInId] is what they type to sign in: their email, or their mobile number
+/// when they were added by mobile. [smsSent] (with [phone]) says the details
+/// were also texted to them.
 Future<void> showStaffCredentialsSheet(
   BuildContext context, {
-  required String email,
+  required String signInId,
   required String password,
   String? name,
   String title = 'Share sign-in details',
+  bool smsSent = false,
+  String? phone,
 }) {
-  final who = (name != null && name.trim().isNotEmpty) ? name.trim() : email;
+  final who = (name != null && name.trim().isNotEmpty) ? name.trim() : signInId;
+  final isMobile = !signInId.contains('@');
+  final idLabel = isMobile ? 'Mobile number' : 'Email';
+  final textedTo = (phone != null && phone.trim().isNotEmpty) ? phone.trim() : (isMobile ? signInId : null);
   return showAppSheet<void>(
     context,
     builder: (ctx) => Column(
@@ -29,9 +38,9 @@ Future<void> showStaffCredentialsSheet(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('Email', style: AppType.caption),
+              Text(idLabel, style: AppType.caption),
               const SizedBox(height: 2),
-              SelectableText(email, style: AppType.mono(15)),
+              SelectableText(signInId, style: AppType.mono(15)),
               const SizedBox(height: 14),
               const Divider(height: 0.5, thickness: 0.5, color: AppColors.separator),
               const SizedBox(height: 14),
@@ -41,6 +50,29 @@ Future<void> showStaffCredentialsSheet(
             ],
           ),
         ),
+        if (smsSent && textedTo != null) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.brandTint,
+              borderRadius: BorderRadius.circular(AppRadius.md),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.sms_outlined, size: 20, color: AppColors.brand),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Sent to $textedTo by SMS too.',
+                    style: AppType.body(13, color: AppColors.brand, height: 1.4),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.all(12),
@@ -67,7 +99,10 @@ Future<void> showStaffCredentialsSheet(
           label: 'Copy details',
           icon: Icons.copy_rounded,
           onPressed: () async {
-            await Clipboard.setData(ClipboardData(text: 'Email: $email\nPassword: $password'));
+            await Clipboard.setData(ClipboardData(
+              text: '$idLabel: $signInId\nPassword: $password\n'
+                  'Sign in on the Eventlaya app${isMobile ? ' with your mobile number' : ''}.',
+            ));
             if (ctx.mounted) AppToast.success(ctx, 'Sign-in details copied');
           },
         ),

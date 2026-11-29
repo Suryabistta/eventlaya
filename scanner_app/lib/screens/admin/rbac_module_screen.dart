@@ -16,6 +16,7 @@ import '../../ui/ui.dart';
       'payments' => (icon: Icons.credit_card_rounded, color: AppColors.success),
       'marketplace' => (icon: Icons.storefront_rounded, color: AppColors.marigoldDark),
       'staff_management' => (icon: Icons.badge_rounded, color: AppColors.ink600),
+      'temp_staff' => (icon: Icons.timer_outlined, color: AppColors.ink600),
       'chat' => (icon: Icons.chat_bubble_rounded, color: AppColors.brandDark),
       'reviews' => (icon: Icons.star_rounded, color: AppColors.marigold),
       'white_label' => (icon: Icons.language_rounded, color: AppColors.ink700),

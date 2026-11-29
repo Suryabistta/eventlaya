@@ -19,7 +19,7 @@ import { api, request, type GateStats, type Ticket } from '@/services/api'
 import { useAuth } from '@/lib/auth'
 import { useCurrentEvent } from '@/lib/event-context'
 import { gatesApi, type EventGate } from '@/lib/gates'
-import { GateScannerComponent, describeScan, postScan, type ScanType } from '@/components/GateScannerComponent'
+import { GateScannerComponent, MAIN_ENTRANCE, describeScan, postScan, type ScanType } from '@/components/GateScannerComponent'
 import { TicketPassModal } from '@/components/TicketPassModal'
 import { PhaseNotice } from '@/components/PhaseBadge'
 import {
@@ -120,7 +120,7 @@ export const GateScannerPage: React.FC = () => {
       postScan(eventId!, {
         qr_token: ticket.qr_token,
         scan_type,
-        ...(activeGate ? { gate_id: activeGate.id } : { gate_name: 'Manual Terminal' }),
+        ...(activeGate ? { gate_id: activeGate.id } : { gate_name: MAIN_ENTRANCE }),
       }),
     onSuccess: (res, { ticket, scan_type }) => {
       const d = describeScan(res, scan_type)
@@ -203,7 +203,7 @@ export const GateScannerPage: React.FC = () => {
     )
   }
 
-  if (isStaff && (!assignment || !assignment.gate)) {
+  if (isStaff && !assignment) {
     const other = otherAssignmentQuery.data
     const otherEvent = other && other.event.id !== currentEvent.id ? events.find((e) => e.id === other.event.id) : undefined
     return shell(
@@ -229,19 +229,6 @@ export const GateScannerPage: React.FC = () => {
           icon={<DoorOpen className="h-6 w-6" aria-hidden />}
           title={`${lockedGate.name} is closed`}
           description="Your organizer closed this gate. Ask them to reopen it or move you to another gate."
-        />
-      </Card>,
-    )
-  }
-
-  if (canManage && openGates.length === 0) {
-    return shell(
-      <Card>
-        <EmptyState
-          icon={<DoorOpen className="h-6 w-6" aria-hidden />}
-          title="Set up your gates first"
-          description={`Add the entrances and exits at ${currentEvent.location} and choose who scans at each one.`}
-          action={<ButtonLink to="/app/gates">Set up gates</ButtonLink>}
         />
       </Card>,
     )
@@ -275,6 +262,18 @@ export const GateScannerPage: React.FC = () => {
 
       <PhaseNotice event={currentEvent} context="scanner" />
 
+      {canManage && openGates.length === 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ink-200 bg-ink-50 px-4 py-3 text-sm text-ink-700">
+          <p className="flex items-center gap-2">
+            <DoorOpen className="h-4 w-4 shrink-0 text-ink-500" aria-hidden />
+            No gates set up, and that's fine: scan passes or check people in below. Add gates only if you have several entrances or want staff at each one.
+          </p>
+          <ButtonLink to="/app/gates" variant="secondary" size="sm">
+            Set up gates
+          </ButtonLink>
+        </div>
+      )}
+
       <LiveCounts stats={statsQuery.data} isLoading={statsQuery.isLoading} isError={statsQuery.isError} onRetry={refreshAll} />
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -289,7 +288,7 @@ export const GateScannerPage: React.FC = () => {
 
         <aside className="order-3 space-y-6 lg:order-2">
           <RecentScans stats={statsQuery.data} isLoading={statsQuery.isLoading} />
-          {canManage && (
+          {canManage && openGates.length > 0 && (
             <Card>
               <CardHeader title="Gates today" description="Successful scans at each open gate." />
               <ul className="divide-y divide-ink-100">

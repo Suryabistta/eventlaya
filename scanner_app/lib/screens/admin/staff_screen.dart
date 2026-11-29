@@ -2,12 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:dio/dio.dart';
 import '../../core/api_client.dart';
+import '../../models/event_model.dart';
 import '../../models/gate_model.dart';
 import '../../models/team_member.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/event_provider.dart';
+import '../../providers/modules_provider.dart';
 import '../../ui/ui.dart';
+import '../common/event_phase.dart';
 import '../common/pickers.dart';
 import 'broadcast_sheet.dart';
+import 'staff_access.dart';
 import 'staff_credentials_sheet.dart';
 import 'team_screen.dart' show fetchTeamMembers;
 
@@ -66,6 +71,76 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
     await _loadAssignments();
   }
 
+  // ------------------------------------------------------------ gates open
+
+  /// "Gates open": when scanning starts. Default (null) = 00:00 the day before the event.
+  Future<void> _saveGatesOpen(EventModel event, DateTime? at) async {
+    try {
+      final resp = await _api.patch('/api/events/${event.id}/', data: {
+        'gates_open_at': at?.toUtc().toIso8601String(),
+      });
+      if (resp.data is Map) {
+        ref.read(eventProvider.notifier).refreshEvent(EventModel.fromJson(Map<String, dynamic>.from(resp.data as Map)));
+      }
+      ref.invalidate(eventsProvider);
+      if (mounted) {
+        AppToast.success(context, at == null ? 'Gates open the day before the event' : 'Gates open at ${gatesOpenLabel(at)}');
+      }
+    } on DioException catch (e) {
+      if (mounted) AppToast.error(context, _api.errorMessage(e));
+    }
+  }
+
+  Future<void> _pickGatesOpen(EventModel event) async {
+    final now = DateTime.now();
+    var initial = event.gatesOpenAt ?? event.scanOpensAt ?? event.startsAt ?? now;
+    final last = event.endsAt ?? DateTime(now.year + 2);
+    if (initial.isBefore(now)) initial = now;
+    if (initial.isAfter(last)) initial = last;
+    final at = await pickDateTime(context, initial: initial, firstDate: now, lastDate: last);
+    if (at == null || !mounted) return;
+    await _saveGatesOpen(event, at);
+  }
+
+  Future<void> _openGatesOpen(EventModel event) async {
+    if (event.gatesOpenAt == null) return _pickGatesOpen(event);
+    final choice = await showAppSheet<String>(
+      context,
+      builder: (ctx) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SheetHeader(title: 'Gates open', message: 'Now ${gatesOpenLabel(event.gatesOpenAt!)}. Scans before then are refused.'),
+          SheetAction(icon: Icons.schedule_rounded, label: 'Change time', onTap: () => Navigator.pop(ctx, 'change')),
+          SheetAction(
+            icon: Icons.restart_alt_rounded,
+            label: 'Use default (day before the event)',
+            onTap: () => Navigator.pop(ctx, 'default'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'change') return _pickGatesOpen(event);
+    await _saveGatesOpen(event, null);
+  }
+
+  Widget _gatesOpenSection(EventModel event) {
+    final at = event.gatesOpenAt;
+    return GroupedSection(
+      footer: 'Scans before this time are refused at every gate.',
+      children: [
+        ListRow(
+          leading: const RowIcon(Icons.schedule_rounded, background: AppColors.brand),
+          title: 'Gates open',
+          value: at == null ? 'Day before the event (default)' : gatesOpenLabel(at),
+          chevron: true,
+          onTap: () => _openGatesOpen(event),
+        ),
+      ],
+    );
+  }
+
   Future<void> _openAssignSheet() async {
     final event = ref.read(eventProvider).currentEvent;
     if (event == null) {
@@ -76,8 +151,12 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
     final nameCtrl = TextEditingController();
     GateModel? gate;
     var assigning = false;
-    // Existing team members, offered as quick picks for the email field.
+    // New people (module temp_staff): only for this event (default), or a long-term team member
+    final tempOn = ref.read(moduleEnabledProvider(AppModule.tempStaff));
+    var eventOnly = true;
+    // Existing team members, offered as quick picks for the email / mobile field.
     final teamFuture = fetchTeamMembers(_api).catchError((_) => <TeamMember>[]);
+    List<TeamMember> team = const [];
 
     await showAppSheet<void>(
       context,
@@ -88,10 +167,18 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
             final legacy = gates.maybeWhen(data: (g) => g == null, orElse: () => false);
             final noGates = gates.maybeWhen(data: (g) => g != null && g.isEmpty, orElse: () => false);
 
+            final typed = emailCtrl.text.trim().toLowerCase();
+            bool isMember(TeamMember m) =>
+                typed.isNotEmpty &&
+                (m.email.toLowerCase() == typed || m.signInId.toLowerCase() == typed || m.phone == typed);
+            // Someone already on the team keeps their access (temporary members are extended by the server)
+            final isNew = typed.isNotEmpty && !team.any(isMember);
+
             Future<void> assign() async {
               final email = emailCtrl.text.trim();
-              if (email.isEmpty || !email.contains('@')) {
-                AppToast.error(ctx, "Enter the staff member's email");
+              final isMobile = !email.contains('@');
+              if (email.isEmpty || (isMobile && email.replaceAll(RegExp(r'\D'), '').length < 10)) {
+                AppToast.error(ctx, 'Enter their mobile number or email');
                 return;
               }
               final g = gate;
@@ -103,27 +190,31 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
               try {
                 final resp = await _api.post('/api/events/staff-assign/', data: {
                   'event_id': event.id,
+                  // Email or mobile number: the server tells them apart
                   'staff_email': email,
-                  'email': email,
-                  if (nameCtrl.text.trim().isNotEmpty) 'name': nameCtrl.text.trim(),
+                  if (nameCtrl.text.trim().isNotEmpty) 'staff_name': nameCtrl.text.trim(),
                   if (g.id.isNotEmpty) 'gate_id': g.id else 'gate_name': g.name.trim(),
+                  if (tempOn) 'access': eventOnly ? 'temporary' : 'team',
                 });
                 final data = resp.data is Map ? resp.data as Map : const {};
                 final msg = data['message']?.toString();
                 final temp = data['temporary_password']?.toString();
+                final signInId = (data['sign_in_id']?.toString().isNotEmpty ?? false) ? data['sign_in_id'].toString() : email;
                 if (ctx.mounted) Navigator.pop(ctx);
                 _refresh();
                 if (!mounted) return;
                 if (temp != null && temp.isNotEmpty) {
                   await showStaffCredentialsSheet(
                     context,
-                    email: email,
+                    signInId: signInId,
                     password: temp,
                     name: nameCtrl.text.trim(),
                     title: 'Account created',
+                    smsSent: data['sms_sent'] == true,
+                    phone: data['staff_phone']?.toString(),
                   );
                 } else {
-                  AppToast.success(context, msg ?? '$email can now scan at ${g.name}');
+                  AppToast.success(context, msg ?? '$signInId can now scan at ${g.name}');
                 }
               } on DioException catch (e) {
                 if (ctx.mounted) {
@@ -155,32 +246,34 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                     autofocus: true,
                     keyboardType: TextInputType.emailAddress,
                     autocorrect: false,
+                    onChanged: (_) => setSheet(() {}),
                     decoration: const InputDecoration(
-                      labelText: 'Email',
-                      hintText: 'staff@example.com',
-                      prefixIcon: Icon(Icons.mail_outline_rounded),
+                      labelText: 'Email or mobile number',
+                      hintText: '98XXXXXXXX or staff@example.com',
+                      prefixIcon: Icon(Icons.person_outline_rounded),
                     ),
                   ),
                   FutureBuilder<List<TeamMember>>(
                     future: teamFuture,
                     builder: (ctx, snap) {
-                      final team = (snap.data ?? const <TeamMember>[]).where((m) => m.isActive).take(8).toList();
-                      if (team.isEmpty) return const SizedBox.shrink();
+                      team = snap.data ?? const <TeamMember>[];
+                      final picks = team.where((m) => m.isActive && !m.accessEnded).take(8).toList();
+                      if (picks.isEmpty) return const SizedBox.shrink();
                       return Padding(
                         padding: const EdgeInsets.only(top: 10),
                         child: Wrap(
                           spacing: 8,
                           runSpacing: 8,
                           children: [
-                            for (final m in team)
+                            for (final m in picks)
                               ChoiceChip(
                                 label: Text(m.displayName),
                                 avatar: InitialsAvatar(name: m.displayName, size: 22),
                                 showCheckmark: false,
-                                selected: emailCtrl.text.trim().toLowerCase() == m.email.toLowerCase(),
+                                selected: isMember(m),
                                 onSelected: (_) => setSheet(() {
-                                  emailCtrl.text = m.email;
-                                  if (m.displayName != m.email) nameCtrl.text = m.displayName;
+                                  emailCtrl.text = m.signInId;
+                                  if (m.displayName != m.signInId) nameCtrl.text = m.displayName;
                                 }),
                               ),
                           ],
@@ -197,6 +290,26 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
                       prefixIcon: Icon(Icons.person_outline_rounded),
                     ),
                   ),
+                  if (tempOn && isNew) ...[
+                    const SizedBox(height: 16),
+                    SegmentedControl<bool>(
+                      segments: const [Segment(true, 'This event only'), Segment(false, 'Team member')],
+                      selected: eventOnly,
+                      onChanged: (v) => setSheet(() => eventOnly = v),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                      child: Text(
+                        eventOnly
+                            ? (defaultAccessUntil(event) == null
+                                ? 'Their sign-in stops by itself after this event.'
+                                : 'Their sign-in stops by itself at ${accessTimeLabel(defaultAccessUntil(event)!)}. '
+                                    'Change it from Team.')
+                            : 'They stay on your team for other events until you remove them.',
+                        style: AppType.caption,
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 16),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -273,11 +386,34 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
   Widget _staffRow(Map<String, dynamic> a, {bool showGate = false}) {
     final name = a['staff_name']?.toString();
     final email = a['staff_email']?.toString() ?? '';
+    final phone = a['staff_phone']?.toString() ?? '';
+    final contact = email.isNotEmpty ? email : phone;
     final gateName = (a['gate'] is Map ? (a['gate'] as Map)['name'] : a['gate_name'])?.toString();
+    final until = DateTime.tryParse(a['staff_access_until']?.toString() ?? '')?.toLocal();
+    final ended = a['staff_access_ended'] == true;
+    final access = until == null && !ended ? null : accessSummary(until: until, ended: ended);
+    final title = (name?.isNotEmpty ?? false) ? name! : contact;
     return ListRow(
-      leading: InitialsAvatar(name: (name?.isNotEmpty ?? false) ? name! : email),
-      title: (name?.isNotEmpty ?? false) ? name! : email,
-      subtitle: email,
+      leading: InitialsAvatar(name: title),
+      title: title,
+      subtitleWidget: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (contact.isNotEmpty && contact != title)
+            Text(contact, style: AppType.rowSubtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+          if (access != null)
+            Text(
+              access,
+              style: AppType.rowSubtitle.copyWith(
+                color: ended ? AppColors.danger : AppColors.marigoldDark,
+                fontWeight: FontWeight.w600,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+        ],
+      ),
       trailing: showGate && gateName != null ? StatusBadge(gateName, tone: Tone.neutral, dot: false) : null,
     );
   }
@@ -289,6 +425,7 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
     final gates = gatesAsync?.valueOrNull; // null = legacy server (no per-event gates)
     final legacy = gatesAsync?.hasValue == true && gates == null;
     final noGates = gates != null && gates.isEmpty;
+    final isOrganizer = ref.watch(authProvider.select((a) => a.user?.isAdmin ?? false));
 
     return AppScaffold(
       title: 'Gate staff',
@@ -299,6 +436,7 @@ class _StaffScreenState extends ConsumerState<StaffScreen> {
           AppIconButton(icon: Icons.person_add_alt_1_rounded, tooltip: 'Add gate staff', onPressed: _openAssignSheet),
       ],
       slivers: [
+        if (event != null && isOrganizer) SliverToBoxAdapter(child: _gatesOpenSection(event)),
         if (event == null)
           const SliverFillRemaining(
             hasScrollBody: false,

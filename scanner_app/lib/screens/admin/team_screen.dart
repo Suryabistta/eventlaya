@@ -2,9 +2,13 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api_client.dart';
+import '../../models/event_model.dart';
 import '../../models/team_member.dart';
+import '../../providers/event_provider.dart';
+import '../../providers/modules_provider.dart';
 import '../../ui/ui.dart';
 import '../common/format.dart';
+import 'staff_access.dart';
 import 'staff_credentials_sheet.dart';
 
 /// Loads the organizer's team (`GET /api/auth/team/`).
@@ -15,7 +19,7 @@ Future<List<TeamMember>> fetchTeamMembers(ApiClient api) async {
   return list.whereType<Map>().map((m) => TeamMember.fromJson(Map<String, dynamic>.from(m))).toList();
 }
 
-enum _MemberAction { edit, resetPassword, toggleActive, remove }
+enum _MemberAction { edit, resetPassword, changeEnd, keepOnTeam, makeTemporary, toggleActive, remove }
 
 /// Organizer's gate-staff accounts: onboard, edit, deactivate, reset, remove.
 class TeamScreen extends ConsumerStatefulWidget {
@@ -63,6 +67,15 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
 
   String? _message(Response resp) => resp.data is Map ? resp.data['message']?.toString() : null;
 
+  bool _smsSent(Response resp) => resp.data is Map && resp.data['sms_sent'] == true;
+
+  String? _str(Response resp, String key) {
+    final v = resp.data is Map ? resp.data[key]?.toString() : null;
+    return (v == null || v.isEmpty) ? null : v;
+  }
+
+  bool get _tempStaffOn => ref.read(moduleEnabledProvider(AppModule.tempStaff));
+
   // ---------------------------------------------------------------- add
 
   Future<void> _openAddSheet() async {
@@ -73,15 +86,47 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
     final passwordCtrl = TextEditingController();
     var obscure = true;
     var saving = false;
+    // Access (module temp_staff): long-term team member, or temporary for one event
+    final tempOn = _tempStaffOn;
+    final events = eventsForTemporaryStaff(ref.read(eventsProvider).valueOrNull ?? const <EventModel>[]);
+    final current = ref.read(eventProvider).currentEvent;
+    var temporary = false;
+    EventModel? accessEvent = events.where((e) => e.id == current?.id).firstOrNull ?? events.firstOrNull;
+    DateTime? customUntil; // set only when the organizer picks the end themselves
 
     await showAppSheet<void>(
       context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) {
+          final accessUntil = customUntil ?? defaultAccessUntil(accessEvent);
+
+          Future<void> pickEvent() async {
+            final e = await pickStaffEvent(ctx, events, accessEvent);
+            if (e != null) setSheet(() => accessEvent = e);
+          }
+
+          Future<void> pickEnd() async {
+            final d = await pickAccessEnd(ctx, accessUntil);
+            if (d != null) setSheet(() => customUntil = d);
+          }
+
           Future<void> save() async {
             final email = emailCtrl.text.trim();
-            if (email.isEmpty || !email.contains('@')) {
-              AppToast.error(ctx, "Enter the staff member's email");
+            final phone = phoneCtrl.text.trim();
+            if (email.isEmpty && phone.isEmpty) {
+              AppToast.error(ctx, 'Enter their mobile number');
+              return;
+            }
+            if (phone.isNotEmpty && phone.replaceAll(RegExp(r'\D'), '').length < 10) {
+              AppToast.error(ctx, 'Enter a 10-digit mobile number');
+              return;
+            }
+            if (email.isNotEmpty && !email.contains('@')) {
+              AppToast.error(ctx, 'Enter a valid email, or leave it blank');
+              return;
+            }
+            if (temporary && accessEvent == null && customUntil == null) {
+              AppToast.error(ctx, 'Choose the event, or when their access ends');
               return;
             }
             final password = passwordCtrl.text;
@@ -92,22 +137,33 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
             setSheet(() => saving = true);
             try {
               final resp = await _api.post('/api/auth/team/', data: {
-                'email': email,
+                if (email.isNotEmpty) 'email': email,
                 if (firstCtrl.text.trim().isNotEmpty) 'first_name': firstCtrl.text.trim(),
                 if (lastCtrl.text.trim().isNotEmpty) 'last_name': lastCtrl.text.trim(),
-                if (phoneCtrl.text.trim().isNotEmpty) 'phone': phoneCtrl.text.trim(),
+                if (phone.isNotEmpty) 'phone': phone,
                 if (password.isNotEmpty) 'password': password,
+                if (tempOn) 'access': temporary ? 'temporary' : 'team',
+                if (temporary && accessEvent != null) 'event_id': accessEvent!.id,
+                if (temporary && customUntil != null) 'access_until': customUntil!.toUtc().toIso8601String(),
               });
               final temp = _tempPassword(resp);
               final msg = _message(resp);
               final name = '${firstCtrl.text.trim()} ${lastCtrl.text.trim()}'.trim();
+              final signInId = _str(resp, 'sign_in_id') ?? (email.isNotEmpty ? email : phone);
               if (ctx.mounted) Navigator.pop(ctx);
               _load();
               if (!mounted) return;
               if (temp != null) {
-                await showStaffCredentialsSheet(context, email: email, password: temp, name: name);
+                await showStaffCredentialsSheet(context,
+                    signInId: signInId,
+                    password: temp,
+                    name: name,
+                    smsSent: _smsSent(resp),
+                    phone: _str(resp, 'phone'));
+              } else if (password.isNotEmpty && _smsSent(resp)) {
+                AppToast.success(context, 'Added. We texted the sign-in details to $phone');
               } else {
-                AppToast.success(context, msg ?? '$email added to your team');
+                AppToast.success(context, msg ?? '$signInId added to your team');
               }
             } on DioException catch (e) {
               if (ctx.mounted) {
@@ -123,7 +179,8 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
             children: [
               const SheetHeader(
                 title: 'Add staff member',
-                message: 'Create a sign-in for someone who will scan passes at your gates.',
+                message: 'Create a sign-in for someone who will scan passes at your gates. '
+                    'We text them their sign-in details.',
               ),
               GroupedSection(
                 separatorInset: 50,
@@ -145,25 +202,59 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
                     textInputAction: TextInputAction.next,
                   ),
                   FieldRow(
+                    controller: phoneCtrl,
+                    label: 'Mobile number',
+                    hint: '98XXXXXXXX',
+                    icon: Icons.phone_iphone_rounded,
+                    keyboardType: TextInputType.phone,
+                    textInputAction: TextInputAction.next,
+                  ),
+                  FieldRow(
                     controller: emailCtrl,
-                    label: 'Email',
+                    label: 'Email (optional)',
                     hint: 'staff@example.com',
                     icon: Icons.mail_outline_rounded,
                     keyboardType: TextInputType.emailAddress,
                     textInputAction: TextInputAction.next,
                   ),
-                  FieldRow(
-                    controller: phoneCtrl,
-                    label: 'Phone (optional)',
-                    icon: Icons.phone_outlined,
-                    keyboardType: TextInputType.phone,
-                    textInputAction: TextInputAction.next,
-                  ),
                 ],
               ),
+              if (tempOn)
+                GroupedSection(
+                  header: 'Access',
+                  footer: temporary
+                      ? 'Their sign-in stops by itself at this time. Their scans are kept.'
+                      : 'Team members keep access until you remove them.',
+                  separatorInset: 16,
+                  margin: const EdgeInsets.only(bottom: 16),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: SegmentedControl<bool>(
+                        segments: const [Segment(false, 'Team member'), Segment(true, 'One event only')],
+                        selected: temporary,
+                        onChanged: (v) => setSheet(() => temporary = v),
+                      ),
+                    ),
+                    if (temporary) ...[
+                      ListRow(
+                        title: 'Event',
+                        value: accessEvent?.title ?? 'Choose',
+                        chevron: true,
+                        onTap: pickEvent,
+                      ),
+                      ListRow(
+                        title: 'Access ends',
+                        value: accessUntil == null ? 'Choose' : accessTimeLabel(accessUntil),
+                        chevron: true,
+                        onTap: pickEnd,
+                      ),
+                    ],
+                  ],
+                ),
               GroupedSection(
                 separatorInset: 50,
-                footer: "Leave blank and we'll generate a temporary password to share with them.",
+                footer: "Leave blank and we'll make a temporary password and text it to them.",
                 margin: const EdgeInsets.only(bottom: 20),
                 children: [
                   FieldRow(
@@ -215,18 +306,32 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
                     children: [
                       Text(m.displayName, style: AppType.heading(22), maxLines: 2, overflow: TextOverflow.ellipsis),
                       const SizedBox(height: 2),
-                      Text(m.email, style: AppType.body(14, color: AppColors.textSecondary)),
+                      Text(m.contactLine, style: AppType.body(14, color: AppColors.textSecondary)),
                     ],
                   ),
                 ),
-                if (!m.isActive) const StatusBadge('Deactivated', tone: Tone.danger, dot: false),
+                if (!m.isActive)
+                  const StatusBadge('Deactivated', tone: Tone.danger, dot: false)
+                else if (m.accessEnded)
+                  const StatusBadge('Access ended', tone: Tone.danger, dot: false)
+                else if (m.isTemporary)
+                  const StatusBadge('Temporary', tone: Tone.warning, dot: false),
               ],
             ),
           ),
           GroupedSection(
             margin: const EdgeInsets.only(bottom: 16),
             children: [
-              ListRow(title: 'Phone', value: m.phone.isEmpty ? '—' : m.phone),
+              ListRow(title: 'Signs in with', value: m.signInId.isEmpty ? '—' : m.signInId),
+              if (m.email.isNotEmpty) ListRow(title: 'Mobile', value: m.phone.isEmpty ? '—' : m.phone),
+              ListRow(
+                title: 'Access',
+                value: !m.isTemporary
+                    ? 'Team member'
+                    : m.accessUntil == null
+                        ? (m.accessEnded ? 'Ended' : 'Temporary')
+                        : '${m.accessEnded ? 'Ended' : 'Until'} ${accessTimeLabel(m.accessUntil!)}',
+              ),
               ListRow(title: 'Joined', value: m.dateJoined == null ? '—' : Fmt.date(m.dateJoined)),
               ListRow(title: 'Last sign-in', value: m.lastLogin == null ? 'Never' : Fmt.timeIso(m.lastLogin)),
             ],
@@ -248,7 +353,7 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
           ),
           SheetAction(
             icon: Icons.edit_outlined,
-            label: 'Edit name & phone',
+            label: 'Edit name & mobile',
             onTap: () => Navigator.pop(ctx, _MemberAction.edit),
           ),
           SheetAction(
@@ -256,6 +361,24 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
             label: 'Reset password',
             onTap: () => Navigator.pop(ctx, _MemberAction.resetPassword),
           ),
+          if (m.isTemporary && _tempStaffOn)
+            SheetAction(
+              icon: Icons.event_repeat_rounded,
+              label: m.accessEnded ? 'Give access again' : 'Change end date',
+              onTap: () => Navigator.pop(ctx, _MemberAction.changeEnd),
+            ),
+          if (m.isTemporary)
+            SheetAction(
+              icon: Icons.verified_user_outlined,
+              label: 'Keep on team',
+              onTap: () => Navigator.pop(ctx, _MemberAction.keepOnTeam),
+            ),
+          if (!m.isTemporary && _tempStaffOn)
+            SheetAction(
+              icon: Icons.timer_outlined,
+              label: 'Make temporary',
+              onTap: () => Navigator.pop(ctx, _MemberAction.makeTemporary),
+            ),
           SheetAction(
             icon: m.isActive ? Icons.block_rounded : Icons.check_circle_outline_rounded,
             label: m.isActive ? 'Deactivate' : 'Reactivate',
@@ -276,6 +399,11 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
         await _openEditSheet(m);
       case _MemberAction.resetPassword:
         await _resetPassword(m);
+      case _MemberAction.changeEnd:
+      case _MemberAction.makeTemporary:
+        await _setAccessEnd(m);
+      case _MemberAction.keepOnTeam:
+        await _keepOnTeam(m);
       case _MemberAction.toggleActive:
         await _toggleActive(m);
       case _MemberAction.remove:
@@ -318,7 +446,7 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              SheetHeader(title: 'Edit details', message: m.email),
+              SheetHeader(title: 'Edit details', message: m.signInId),
               GroupedSection(
                 separatorInset: 50,
                 margin: const EdgeInsets.only(bottom: 20),
@@ -339,8 +467,8 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
                   ),
                   FieldRow(
                     controller: phoneCtrl,
-                    label: 'Phone',
-                    icon: Icons.phone_outlined,
+                    label: 'Mobile number',
+                    icon: Icons.phone_iphone_rounded,
                     keyboardType: TextInputType.phone,
                     textInputAction: TextInputAction.done,
                     onSubmitted: (_) => save(),
@@ -359,7 +487,7 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
     final ok = await confirmSheet(
       context,
       title: 'Reset password?',
-      message: "${m.displayName}'s current password stops working. You'll get a new temporary password to share.",
+      message: "${m.displayName}'s current password stops working. You'll get a new temporary password, and we text it to their mobile.",
       confirmLabel: 'Reset password',
       destructive: false,
     );
@@ -370,10 +498,46 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
       if (!mounted) return;
       if (temp != null) {
         await showStaffCredentialsSheet(context,
-            email: m.email, password: temp, name: m.displayName, title: 'New password');
+            signInId: m.signInId,
+            password: temp,
+            name: m.displayName,
+            title: 'New password',
+            smsSent: _smsSent(resp),
+            phone: m.phone);
       } else {
         AppToast.success(context, _message(resp) ?? 'Password reset');
       }
+    } on DioException catch (e) {
+      if (mounted) AppToast.error(context, _api.errorMessage(e));
+    }
+  }
+
+  /// Temporary access: set (or move) the time their sign-in stops.
+  Future<void> _setAccessEnd(TeamMember m) async {
+    final current = ref.read(eventProvider).currentEvent;
+    final suggested = m.accessUntil != null && m.accessUntil!.isAfter(DateTime.now())
+        ? m.accessUntil
+        : defaultAccessUntil(current);
+    final until = await pickAccessEnd(context, suggested);
+    if (until == null || !mounted) return;
+    try {
+      await _api.patch('/api/auth/team/${m.id}/', data: {
+        'access': 'temporary',
+        'access_until': until.toUtc().toIso8601String(),
+      });
+      if (mounted) AppToast.success(context, '${m.displayName} has access until ${accessTimeLabel(until)}');
+      _load();
+    } on DioException catch (e) {
+      if (mounted) AppToast.error(context, _api.errorMessage(e));
+    }
+  }
+
+  /// Temporary → long-term team member.
+  Future<void> _keepOnTeam(TeamMember m) async {
+    try {
+      await _api.patch('/api/auth/team/${m.id}/', data: {'access': 'team'});
+      if (mounted) AppToast.success(context, '${m.displayName} stays on your team');
+      _load();
     } on DioException catch (e) {
       if (mounted) AppToast.error(context, _api.errorMessage(e));
     }
@@ -428,6 +592,7 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
 
   Widget _memberRow(TeamMember m) {
     final assigned = m.activeAssignments.isNotEmpty;
+    final access = m.isTemporary || m.accessEnded ? accessSummary(until: m.accessUntil, ended: m.accessEnded) : null;
     return ListRow(
       leading: _avatar(m),
       title: m.displayName,
@@ -435,14 +600,24 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (m.displayName != m.email)
-            Text(m.email, style: AppType.rowSubtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+          if (m.displayName != m.contactLine && m.contactLine.isNotEmpty)
+            Text(m.contactLine, style: AppType.rowSubtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
           Text(
             m.assignmentSummary,
             style: AppType.rowSubtitle.copyWith(color: assigned ? AppColors.textSecondary : AppColors.textTertiary),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
+          if (access != null)
+            Text(
+              access,
+              style: AppType.rowSubtitle.copyWith(
+                color: m.accessEnded ? AppColors.danger : AppColors.marigoldDark,
+                fontWeight: FontWeight.w600,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
         ],
       ),
       chevron: true,
@@ -475,7 +650,8 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
             child: EmptyState(
               icon: Icons.groups_outlined,
               title: 'No team members yet',
-              message: 'Add the people who will scan passes at your gates. They sign in to this app with their own account.',
+              message: 'Add the people who will scan passes at your gates: for one event, or as part of your team. '
+                  'They sign in to this app with their mobile number.',
               actionLabel: 'Add staff member',
               actionIcon: Icons.person_add_alt_1_rounded,
               onAction: _openAddSheet,
@@ -488,7 +664,7 @@ class _TeamScreenState extends ConsumerState<TeamScreen> {
                 if (active.isNotEmpty)
                   GroupedSection(
                     header: 'Active · ${active.length}',
-                    footer: inactive.isEmpty ? 'Staff sign in to this app with their email and password.' : null,
+                    footer: inactive.isEmpty ? 'Staff sign in to this app with their mobile number (or email) and password.' : null,
                     separatorInset: 68,
                     children: [for (final m in active) _memberRow(m)],
                   ),

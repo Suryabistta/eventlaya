@@ -9,6 +9,16 @@ import '../models/gate_model.dart';
 import '../models/gate_stats_model.dart';
 import '../models/ticket_type_model.dart';
 
+/// Gate name sent with scans when the event has no gates set up (the web scanner sends the same).
+const mainEntranceName = 'Main entrance';
+
+/// Assignment gate names that mean "no particular gate": the organizer added the person for the event
+/// without choosing one, so they pick among the event's open gates (or scan at the main entrance).
+bool isAnyGateName(String? name) {
+  final n = (name ?? '').trim().toLowerCase();
+  return n.isEmpty || n == 'any gate';
+}
+
 class EventState {
   final EventModel? currentEvent;
 
@@ -88,6 +98,16 @@ class EventNotifier extends StateNotifier<EventState> {
     await AppStorage.saveSelectedGateJson(null);
   }
 
+  /// Scans with no particular gate (the event has no gates set up): they count at the main entrance.
+  Future<void> useNoGate() async {
+    state = EventState(
+      currentEvent: state.currentEvent,
+      stats: state.stats,
+      isLoading: state.isLoading,
+    );
+    await AppStorage.saveSelectedGateJson(null);
+  }
+
   /// Selects one of the event's configured gates.
   Future<void> selectGate(GateModel gate) async {
     if (gate.id.isEmpty) return setGate(gate.name);
@@ -126,7 +146,10 @@ class EventNotifier extends StateNotifier<EventState> {
       final data = resp.data as Map<String, dynamic>;
       final event = EventModel.fromJson(data['event'] as Map<String, dynamic>);
       final gateObj = data['gate'] is Map ? GateModel.fromJson(Map<String, dynamic>.from(data['gate'] as Map)) : null;
-      final gate = gateObj?.name ?? data['gate_name']?.toString();
+      // No gate on the assignment = any gate: don't lock them to a gate literally called "Any gate".
+      // (Older servers without per-event gates send a free-text name like "Main Gate"; that one is kept.)
+      final rawName = data['gate_name']?.toString();
+      final gate = gateObj?.name ?? (isAnyGateName(rawName) ? null : rawName);
       state = EventState(
         currentEvent: event,
         selectedGate: gate,

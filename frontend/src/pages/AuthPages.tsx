@@ -45,7 +45,7 @@ export const LoginPage: React.FC = () => {
       navigate(user.role === 'staff' && from === '/app' ? '/app/scanner' : from, { replace: true })
     } catch (err) {
       const msg = (err as Error).message
-      const friendly = /credentials|active account/i.test(msg) ? 'That email and password don’t match an account.' : msg
+      const friendly = /credentials|active account/i.test(msg) ? 'That email or mobile number and password don’t match an account.' : msg
       setError(friendly)
       toast.error('Couldn’t sign in', friendly)
     } finally {
@@ -89,10 +89,11 @@ export const LoginPage: React.FC = () => {
       />
       <form onSubmit={submit} className="space-y-5" noValidate>
         <Input
-          label="Email"
-          type="email"
-          autoComplete="email"
-          inputMode="email"
+          label="Email or mobile number"
+          type="text"
+          autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
           required
           className="h-11"
           value={email}

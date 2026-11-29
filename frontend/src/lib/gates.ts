@@ -7,7 +7,12 @@ export interface GateStaff {
   id: string
   staff_id: string
   staff_name: string
+  /** Blank for staff added by mobile number only */
   staff_email: string
+  staff_phone: string
+  /** Temporary staff: when their sign-in stops (null = long-term team member) */
+  staff_access_until: string | null
+  staff_access_ended: boolean
   gate_id: string | null
   gate_name: string
   is_active: boolean
@@ -51,12 +56,20 @@ export const gatesApi = {
   remove: (eventId: string, gateId: string) =>
     request<{ deleted: boolean; deactivated: boolean; message: string }>(`/events/${eventId}/gates/${gateId}/`, { method: 'DELETE' }),
   assignments: (eventId: string) => request<GateStaff[]>(`/events/staff-assign/?event_id=${eventId}`),
-  assign: (eventId: string, gateId: string, email: string) =>
-    request<GateStaff & { message: string; staff_created: boolean; temporary_password: string | null }>('/events/staff-assign/', {
-      method: 'POST',
-      body: JSON.stringify({ event_id: eventId, gate_id: gateId, staff_email: email }),
-    }),
+  /** [who] is an email or a mobile number. For new people: their name, and 'temporary' = only for this event. */
+  assign: (eventId: string, gateId: string, who: string, extra: { staff_name?: string; access?: 'team' | 'temporary' } = {}) =>
+    request<GateStaff & { message: string; staff_created: boolean; temporary_password: string | null; sms_sent: boolean; sign_in_id: string }>(
+      '/events/staff-assign/',
+      { method: 'POST', body: JSON.stringify({ event_id: eventId, gate_id: gateId, staff_email: who, ...extra }) },
+    ),
   unassign: (assignmentId: string) =>
     request<{ message: string }>('/events/staff-assign/', { method: 'DELETE', body: JSON.stringify({ assignment_id: assignmentId }) }),
   myAssignment: (eventId?: string) => request<MyAssignment>(`/events/my-assignment/${eventId ? `?event_id=${eventId}` : ''}`),
 }
+
+/** How to refer to a staff member in the API and lists: their email, or their mobile number */
+export const staffKey = (a: Pick<GateStaff, 'staff_email' | 'staff_phone'>) => a.staff_email || a.staff_phone
+
+/** Nepali mobile (98/97 + 8 digits, optional +977) */
+export const isMobileNumber = (v: string) => /^(\+?977)?9[78]\d{8}$/.test(v.replace(/[\s-]/g, ''))
+export const isEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)

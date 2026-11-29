@@ -5,7 +5,12 @@ import 'package:dio/dio.dart';
 import '../../core/api_client.dart';
 import '../../providers/event_provider.dart';
 import '../../ui/ui.dart';
+import '../common/format.dart';
 import '../common/passes.dart';
+
+/// Guests (everyone registered, with Check in / Check out), Arrivals (who came in, newest first) and
+/// Gate activity (every scan at the gates, with an All / Problems filter).
+enum _View { guests, arrivals, activity }
 
 class AttendeesScreen extends ConsumerStatefulWidget {
   const AttendeesScreen({super.key});
@@ -26,6 +31,19 @@ class _AttendeesScreenState extends ConsumerState<AttendeesScreen> {
   String? _error;
   String _statusFilter = 'all';
   final Set<String> _busyTokens = {};
+  _View _view = _View.guests;
+
+  // Gate activity: GET /api/events/<id>/gate/logs/ (paged with offset)
+  static const _logPage = 50;
+  List<Map<String, dynamic>> _logs = [];
+  int _logCount = 0;
+  Map<String, int> _logTotals = {};
+  bool _problemsOnly = false;
+  bool _logsLoading = false;
+  bool _logsLoadedOnce = false;
+  bool _loadingMoreLogs = false;
+  String? _logsError;
+  int _logsRequestId = 0;
 
   @override
   void initState() {
@@ -36,6 +54,11 @@ class _AttendeesScreenState extends ConsumerState<AttendeesScreen> {
       if (prev != next) {
         _searchCtrl.clear();
         _load();
+        setState(() {
+          _logs = [];
+          _logsLoadedOnce = false;
+        });
+        if (_view == _View.activity) _loadLogs();
       }
     });
   }
@@ -78,7 +101,89 @@ class _AttendeesScreenState extends ConsumerState<AttendeesScreen> {
   void _onSearchChanged(String v) {
     setState(() {});
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 350), () => _load(v.trim()));
+    _debounce = Timer(const Duration(milliseconds: 350), () {
+      if (_view == _View.activity) {
+        _loadLogs();
+      } else {
+        _load(v.trim());
+      }
+    });
+  }
+
+  Future<void> _loadLogs({bool more = false}) async {
+    final eventId = ref.read(eventProvider).currentEvent?.id;
+    if (eventId == null) return;
+    final id = ++_logsRequestId;
+    final search = _searchCtrl.text.trim();
+    setState(() {
+      if (more) {
+        _loadingMoreLogs = true;
+      } else {
+        _logsLoading = true;
+        _logsError = null;
+      }
+    });
+    try {
+      final resp = await _api.get('/api/events/$eventId/gate/logs/', queryParameters: {
+        'limit': _logPage,
+        'offset': more ? _logs.length : 0,
+        if (_problemsOnly) 'result': 'problem',
+        if (search.isNotEmpty) 'search': search,
+      });
+      final data = resp.data is Map ? resp.data as Map : const {};
+      final rows = [
+        for (final r in (data['results'] is List ? data['results'] as List : const []))
+          if (r is Map) Map<String, dynamic>.from(r),
+      ];
+      final totals = <String, int>{
+        if (data['totals'] is Map)
+          for (final e in (data['totals'] as Map).entries) '${e.key}': (e.value as num?)?.toInt() ?? 0,
+      };
+      if (!mounted || id != _logsRequestId) return;
+      setState(() {
+        _logs = more ? [..._logs, ...rows] : rows;
+        _logCount = (data['count'] as num?)?.toInt() ?? _logs.length;
+        _logTotals = totals;
+        _logsLoadedOnce = true;
+      });
+    } on DioException catch (e) {
+      if (!mounted || id != _logsRequestId) return;
+      if (more) {
+        AppToast.error(context, _api.errorMessage(e));
+      } else {
+        setState(() => _logsError = _api.errorMessage(e));
+      }
+    } finally {
+      if (mounted && id == _logsRequestId) {
+        setState(() {
+          _logsLoading = false;
+          _loadingMoreLogs = false;
+        });
+      }
+    }
+  }
+
+  void _setView(_View v) {
+    if (v == _view) return;
+    setState(() => _view = v);
+    final search = _searchCtrl.text.trim();
+    if (v == _View.activity) {
+      _loadLogs();
+    } else {
+      _load(search); // refresh who is inside
+    }
+  }
+
+  void _setProblemsOnly(bool v) {
+    if (v == _problemsOnly) return;
+    setState(() => _problemsOnly = v);
+    _loadLogs();
+  }
+
+  Future<void> _refresh() async {
+    final search = _searchCtrl.text.trim();
+    if (_view == _View.activity) return _loadLogs();
+    return _load(search);
   }
 
   Future<void> _quickGateScan(String qrToken, String scanType, String attendeeName) async {
@@ -90,7 +195,7 @@ class _AttendeesScreenState extends ConsumerState<AttendeesScreen> {
       final resp = await _api.post('/api/events/$eventId/gate/scan/', data: {
         'qr_token': qrToken,
         'scan_type': scanType,
-        'gate_name': 'Admin Override',
+        'gate_name': 'Guest list', // same as the web guest list, so Gate activity shows where it came from
       });
       final msg = resp.data is Map ? resp.data['message']?.toString() : null;
       if (mounted) {
@@ -100,6 +205,7 @@ class _AttendeesScreenState extends ConsumerState<AttendeesScreen> {
         );
       }
       _load(_searchCtrl.text.trim());
+      if (_logsLoadedOnce) _loadLogs();
       ref.read(eventProvider.notifier).fetchStats(eventId);
     } on DioException catch (e) {
       if (mounted) AppToast.error(context, _api.errorMessage(e));
@@ -144,6 +250,15 @@ class _AttendeesScreenState extends ConsumerState<AttendeesScreen> {
 
   int _count(String status) => _attendees.where((a) => a['status'] == status).length;
 
+  /// People who came in, newest arrival first.
+  List<Map<String, dynamic>> get _arrivals {
+    final list = _attendees.where((a) => Fmt.parse(a['first_check_in']?.toString()) != null).toList();
+    list.sort((a, b) => Fmt.parse(b['first_check_in']?.toString())!.compareTo(Fmt.parse(a['first_check_in']?.toString())!));
+    return list;
+  }
+
+  int _total(List<String> results) => results.fold(0, (sum, r) => sum + (_logTotals[r] ?? 0));
+
   @override
   Widget build(BuildContext context) {
     final event = ref.watch(eventProvider).currentEvent;
@@ -155,7 +270,7 @@ class _AttendeesScreenState extends ConsumerState<AttendeesScreen> {
 
     return AppScaffold(
       title: 'Attendees',
-      onRefresh: event == null ? null : () => _load(_searchCtrl.text.trim()),
+      onRefresh: event == null ? null : _refresh,
       slivers: [
         if (event == null)
           const SliverFillRemaining(
@@ -170,8 +285,23 @@ class _AttendeesScreenState extends ConsumerState<AttendeesScreen> {
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.only(bottom: 12),
+              child: SegmentedControl<_View>(
+                segments: const [
+                  Segment(_View.guests, 'Guests'),
+                  Segment(_View.arrivals, 'Arrivals'),
+                  Segment(_View.activity, 'Gate activity'),
+                ],
+                selected: _view,
+                onChanged: _setView,
+              ),
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 12),
               child: _SearchField(
                 controller: _searchCtrl,
+                hint: _view == _View.activity ? 'Search name or ticket code' : 'Search name, email or ticket code',
                 onChanged: _onSearchChanged,
                 onClear: () {
                   _searchCtrl.clear();
@@ -180,6 +310,11 @@ class _AttendeesScreenState extends ConsumerState<AttendeesScreen> {
               ),
             ),
           ),
+          if (_view == _View.arrivals)
+            ..._arrivalSlivers(searching)
+          else if (_view == _View.activity)
+            ..._activitySlivers(searching)
+          else ...[
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.only(bottom: 16),
@@ -235,8 +370,147 @@ class _AttendeesScreenState extends ConsumerState<AttendeesScreen> {
               busyTokens: _busyTokens,
               onTap: _openPass,
             ),
+          ],
         ],
       ],
+    );
+  }
+
+  List<Widget> _arrivalSlivers(bool searching) {
+    final arrivals = _arrivals;
+    final inside = arrivals.where((a) => a['status'] == 'checked_in').length;
+    if (_error != null && _attendees.isEmpty) {
+      return [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: ErrorState(title: "Couldn't load arrivals", message: _error!, onRetry: _refresh),
+        ),
+      ];
+    }
+    if (_loading && !_loadedOnce) return const [SliverToBoxAdapter(child: LoadingList())];
+    if (arrivals.isEmpty) {
+      return [
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: EmptyState(
+            icon: Icons.login_rounded,
+            title: searching ? 'No matches' : 'No arrivals yet',
+            message: searching
+                ? 'No one who arrived matches "${_searchCtrl.text.trim()}".'
+                : 'People appear here as soon as they are checked in at the gate.',
+          ),
+        ),
+      ];
+    }
+    return [
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Text(
+            '${Fmt.plural(arrivals.length, 'arrival')} · ${Fmt.number(inside)} inside now',
+            style: AppType.groupHeader,
+          ),
+        ),
+      ),
+      _AttendeeList(attendees: arrivals, busyTokens: _busyTokens, onTap: _openPass, arrivals: true),
+    ];
+  }
+
+  List<Widget> _activitySlivers(bool searching) {
+    final problems = _total(['duplicate', 'not_in', 'invalid']);
+    final all = _total(['success', 'duplicate', 'not_in', 'invalid']);
+    final pills = SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: FilterPills<bool>(
+          selected: _problemsOnly,
+          onChanged: _setProblemsOnly,
+          segments: [
+            Segment(false, 'All', count: all),
+            Segment(true, 'Problems', count: problems),
+          ],
+        ),
+      ),
+    );
+    if (_logsError != null && _logs.isEmpty) {
+      return [
+        pills,
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: ErrorState(title: "Couldn't load gate activity", message: _logsError!, onRetry: _loadLogs),
+        ),
+      ];
+    }
+    if (_logsLoading && !_logsLoadedOnce) return [pills, const SliverToBoxAdapter(child: LoadingList())];
+    if (_logs.isEmpty) {
+      return [
+        pills,
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: EmptyState(
+            icon: _problemsOnly ? Icons.verified_outlined : Icons.qr_code_scanner_rounded,
+            title: searching ? 'No matches' : (_problemsOnly ? 'No problems' : 'No scans yet'),
+            message: searching
+                ? 'No scans match "${_searchCtrl.text.trim()}".'
+                : (_problemsOnly
+                    ? 'Every scan at the gates went through.'
+                    : 'Every scan at the gates shows up here: who, where, when and by whom.'),
+          ),
+        ),
+      ];
+    }
+    return [
+      pills,
+      SliverToBoxAdapter(
+        child: GroupedSection(
+          header: '${Fmt.plural(_logCount, 'scan')}${_problemsOnly ? ' with a problem' : ''}',
+          separatorInset: 58,
+          children: [for (final l in _logs) _logRow(l)],
+        ),
+      ),
+      if (_logs.length < _logCount)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 8),
+            child: PrimaryButton(
+              label: 'Show more',
+              tone: ButtonTone.neutral,
+              tonal: true,
+              loading: _loadingMoreLogs,
+              onPressed: () => _loadLogs(more: true),
+            ),
+          ),
+        ),
+    ];
+  }
+
+  Widget _logRow(Map<String, dynamic> l) {
+    final result = l['result']?.toString() ?? '';
+    final out = l['scan_type']?.toString() == 'gate_out';
+    final (IconData icon, Color color, String what) = switch (result) {
+      'success' => out
+          ? (Icons.logout_rounded, AppColors.ink500, 'Checked out')
+          : (Icons.login_rounded, AppColors.success, 'Checked in'),
+      'duplicate' => (Icons.repeat_rounded, AppColors.marigoldDark, 'Already inside'),
+      'not_in' => (Icons.do_not_disturb_on_outlined, AppColors.marigoldDark, "Can't check out: not inside"),
+      'invalid' => (Icons.error_outline_rounded, AppColors.danger, 'Invalid pass'),
+      _ => (Icons.qr_code_rounded, AppColors.ink500, result),
+    };
+    final name = (l['attendee_name']?.toString().trim().isNotEmpty ?? false)
+        ? l['attendee_name'].toString().trim()
+        : (l['ticket_number']?.toString() ?? 'Pass');
+    final gate = l['gate_name']?.toString().trim() ?? '';
+    final by = l['scanned_by_name']?.toString().trim() ?? '';
+    return ListRow(
+      leading: RowIcon(icon, background: color),
+      title: name,
+      subtitleWidget: Text(
+        [what, if (gate.isNotEmpty) gate, if (by.isNotEmpty) 'by $by'].join(' · '),
+        style: AppType.rowSubtitle.copyWith(color: result == 'success' ? null : color),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: Text(Fmt.timeIso(l['scanned_at']?.toString()), style: AppType.caption),
     );
   }
 }
@@ -245,7 +519,13 @@ class _SearchField extends StatelessWidget {
   final TextEditingController controller;
   final ValueChanged<String> onChanged;
   final VoidCallback onClear;
-  const _SearchField({required this.controller, required this.onChanged, required this.onClear});
+  final String hint;
+  const _SearchField({
+    required this.controller,
+    required this.onChanged,
+    required this.onClear,
+    this.hint = 'Search name, email or ticket code',
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -255,7 +535,7 @@ class _SearchField extends StatelessWidget {
       textInputAction: TextInputAction.search,
       style: AppType.body(16),
       decoration: InputDecoration(
-        hintText: 'Search name, email or ticket code',
+        hintText: hint,
         prefixIcon: const Icon(Icons.search_rounded),
         filled: true,
         fillColor: AppColors.ink100,
@@ -280,7 +560,16 @@ class _AttendeeList extends StatelessWidget {
   final List<Map<String, dynamic>> attendees;
   final Set<String> busyTokens;
   final ValueChanged<Map<String, dynamic>> onTap;
-  const _AttendeeList({required this.attendees, required this.busyTokens, required this.onTap});
+
+  /// Arrivals view: arrival time in the subtitle, Inside / Left on the right.
+  final bool arrivals;
+  const _AttendeeList({required this.attendees, required this.busyTokens, required this.onTap, this.arrivals = false});
+
+  Widget _arrivalBadge(String? status) => switch (status) {
+        'checked_in' => const StatusBadge('Inside', tone: Tone.success),
+        'checked_out' => const StatusBadge('Left', tone: Tone.neutral),
+        _ => StatusBadge(TicketStatus.label(status), tone: TicketStatus.tone(status)),
+      };
 
   Widget _row(Map<String, dynamic> a) {
     final status = a['status']?.toString();
@@ -289,17 +578,22 @@ class _AttendeeList extends StatelessWidget {
     final email = a['attendee_email']?.toString() ?? '';
     final token = a['qr_token']?.toString() ?? code;
     final type = a['ticket_type_name']?.toString().trim() ?? '';
+    final arrived = Fmt.timeIso(a['first_check_in']?.toString());
     return ListRow(
       leading: InitialsAvatar(name: name),
       title: name,
       subtitleWidget: Text.rich(
         TextSpan(children: [
+          if (arrivals && arrived.isNotEmpty) ...[
+            TextSpan(text: 'In at $arrived', style: AppType.body(13, weight: FontWeight.w600, color: AppColors.textPrimary, height: 1.35)),
+            if (type.isNotEmpty || code.isNotEmpty) const TextSpan(text: '  ·  '),
+          ],
           if (type.isNotEmpty)
             TextSpan(text: type, style: AppType.body(13, weight: FontWeight.w600, color: AppColors.brand, height: 1.35)),
-          if (type.isNotEmpty && (code.isNotEmpty || email.isNotEmpty)) const TextSpan(text: '  ·  '),
+          if (type.isNotEmpty && (code.isNotEmpty || (!arrivals && email.isNotEmpty))) const TextSpan(text: '  ·  '),
           if (code.isNotEmpty) TextSpan(text: code, style: AppType.mono(12, color: AppColors.ink600)),
-          if (code.isNotEmpty && email.isNotEmpty) const TextSpan(text: '  ·  '),
-          if (email.isNotEmpty) TextSpan(text: email),
+          if (!arrivals && code.isNotEmpty && email.isNotEmpty) const TextSpan(text: '  ·  '),
+          if (!arrivals && email.isNotEmpty) TextSpan(text: email),
         ]),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
@@ -307,7 +601,9 @@ class _AttendeeList extends StatelessWidget {
       ),
       trailing: busyTokens.contains(token)
           ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-          : StatusBadge(TicketStatus.label(status), tone: TicketStatus.tone(status)),
+          : arrivals
+              ? _arrivalBadge(status)
+              : StatusBadge(TicketStatus.label(status), tone: TicketStatus.tone(status)),
       onTap: () => onTap(a),
     );
   }

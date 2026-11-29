@@ -8,6 +8,7 @@ import 'package:vibration/vibration.dart';
 import '../../models/gate_model.dart';
 import '../../models/gate_stats_model.dart';
 import '../../models/scan_result_model.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/event_provider.dart';
 import '../../providers/scan_provider.dart';
 import '../../ui/ui.dart';
@@ -153,12 +154,11 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
       AppToast.error(context, 'Choose an event before scanning');
       return;
     }
+    // Gates are optional: with none set up, scans count at the main entrance (the server accepts that for
+    // organizers and for staff assigned to "any gate").
     final gates = ref.read(gatesProvider(event.id)).valueOrNull;
-    if (gates != null && gates.isEmpty) {
-      AppToast.error(context, 'Ask your organizer to set up gates for this event');
-      return;
-    }
-    final gate = eventState.gate;
+    final noGates = gates != null && gates.isEmpty;
+    final gate = noGates ? null : eventState.gate;
     if (gate != null && !gate.allows(_scanType)) {
       AppToast.error(context, '${gate.name} is ${gate.kindLabel.toLowerCase()}. Switch mode or change gate.');
       return;
@@ -170,7 +170,7 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
     final result = await ref.read(scanProvider.notifier).scan(
           qrToken: token,
           scanType: _scanType,
-          gateName: eventState.selectedGate ?? '',
+          gateName: noGates ? mainEntranceName : (eventState.selectedGate ?? ''),
           gateId: (gate?.id.isNotEmpty ?? false) ? gate!.id : null,
           eventId: event.id,
         );
@@ -204,7 +204,7 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
     final eventState = ref.read(eventProvider);
     await showTicketPassSheet(
       context,
-      pass: passFromScan(result, event: eventState.currentEvent, gate: eventState.selectedGate),
+      pass: passFromScan(result, event: eventState.currentEvent, gate: _gateLabel(eventState)),
     );
     if (mounted) _dismissResult();
   }
@@ -239,7 +239,7 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
         children: [
           SheetHeader(
             title: 'Type a ticket code',
-            message: 'Use this when a QR code won\'t scan. ${scanTypeLabel(_scanType)}${ref.read(eventProvider).selectedGate == null ? '' : ' at ${ref.read(eventProvider).selectedGate}'}.',
+            message: 'Use this when a QR code won\'t scan. ${scanTypeLabel(_scanType)}${_gateLabel(ref.read(eventProvider)) == null ? '' : ' at ${_gateLabel(ref.read(eventProvider))}'}.',
           ),
           TextField(
             controller: ctrl,
@@ -264,10 +264,28 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
     await _processScan(t);
   }
 
+  /// The gate scans are recorded at: the chosen gate, "Main entrance" when the event has no gates, or null.
+  String? _gateLabel(EventState s) {
+    final event = s.currentEvent;
+    final gates = event == null ? null : ref.read(gatesProvider(event.id)).valueOrNull;
+    if (gates != null && gates.isEmpty) return mainEntranceName;
+    return s.selectedGate;
+  }
+
   Future<void> _changeGate() async {
     final s = ref.read(eventProvider);
     final event = s.currentEvent;
     if (event == null) return;
+    final gates = ref.read(gatesProvider(event.id)).valueOrNull;
+    if (gates != null && gates.isEmpty) {
+      AppToast.info(
+        context,
+        ref.read(authProvider).user?.isAdmin == true
+            ? 'No gates set up: scans count at the main entrance. Add gates on the web dashboard (Gates & staff).'
+            : 'This event has no gates: scans count at the main entrance.',
+      );
+      return;
+    }
     if (s.gateLocked) {
       AppToast.info(context, 'Your gate was assigned by your organizer.');
       return;
@@ -363,6 +381,7 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
       });
     }
     final noGates = gates != null && gates.isEmpty;
+    final isOrganizer = ref.watch(authProvider.select((a) => a.user?.isAdmin ?? false));
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.dark.copyWith(statusBarColor: Colors.transparent),
@@ -385,10 +404,10 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
                           children: [
                             _HeaderCard(
                               title: event.title,
-                              gateName: noGates ? 'No gates set up' : (eventState.selectedGate ?? 'Choose a gate'),
+                              gateName: noGates ? mainEntranceName : (eventState.selectedGate ?? 'Choose a gate'),
                               gate: noGates ? null : eventState.gate,
                               locked: eventState.gateLocked,
-                              warning: noGates,
+                              warning: false,
                               stats: eventState.stats,
                               torchOn: _torchOn,
                               hasCamera: _scannerCtrl != null,
@@ -401,9 +420,12 @@ class _ScannerScreenState extends ConsumerState<ScannerScreen>
                             ),
                             if (noGates) ...[
                               const SizedBox(height: 10),
-                              const _Notice(
+                              _Notice(
                                 icon: Icons.door_front_door_outlined,
-                                text: 'Ask your organizer to set up gates for this event before scanning.',
+                                text: isOrganizer
+                                    ? 'No gates set up. You can still scan: check-ins count at the main entrance. '
+                                        'Add gates on the web dashboard (Gates & staff) if you have several entrances.'
+                                    : 'This event has no gates set up. Scans count at the main entrance.',
                               ),
                             ],
                             ScanWindowNotice(event, padding: const EdgeInsets.only(top: 10)),

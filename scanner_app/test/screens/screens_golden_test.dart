@@ -147,7 +147,8 @@ void main() {
       useDevice(tester, Device.phone);
       fakeRoutes['/gates/'] = const FakeReply([]);
       await pumpApp(tester, const StaffShell(), overrides: fixtureOverrides(staff: true));
-      expect(find.textContaining('Ask your organizer to set up gates'), findsOneWidget);
+      // Gates are optional: staff can still scan, check-ins count at the main entrance
+      expect(find.textContaining('Scans count at the main entrance'), findsOneWidget);
       await expectGolden(tester, 'phone_scanner_no_gates');
     });
 
@@ -179,7 +180,7 @@ void main() {
       await pumpApp(tester, const StaffScreen(), overrides: fixtureOverrides());
       await tester.tap(find.byTooltip('Add gate staff'));
       await settle(tester);
-      await tester.enterText(find.widgetWithText(TextField, 'Email'), 'new@purbanchal.events');
+      await tester.enterText(find.widgetWithText(TextField, 'Email or mobile number'), 'new@purbanchal.events');
       await tester.tap(find.text('VIP Entrance').last);
       await tester.pump();
       await tester.tap(find.text('Add to gate'));

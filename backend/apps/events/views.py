@@ -42,6 +42,9 @@ def public_event_data(event, data):
     """Attendee-facing event payload: hides capacity and counts when the organizer turned "spots left" off."""
     data['is_full'] = event.is_full
     data['spots_hidden'] = not event.show_spots_left
+    # Gate times are for the organizer and gate staff only
+    data.pop('gates_open_at', None)
+    data.pop('scanning_opens_at', None)
     if not event.show_spots_left:
         data['capacity'] = 0
         data['registered_count'] = 0
@@ -365,12 +368,16 @@ class GateScanView(APIView):
 
         # 3. Event Date Window Validation (local dates: Nepal is UTC+5:45)
         current_date = timezone.localdate(now)
-        # If scanned more than 1 day before the event date
-        if event.start_date and current_date < (event.start_date - timedelta(days=1)):
+        # Before the gates open (the organizer's time, else the day before the start date)
+        opens = event.scanning_opens_at
+        if now < opens:
+            local = timezone.localtime(opens)
+            when = f"{local.strftime('%I:%M %p').lstrip('0')} on {local.day} {local.strftime('%b')}"
             return Response({
                 'status': 'early_scan',
                 'result': 'early_date',
-                'message': f"⛔ Date Mismatch: '{event.title}' is scheduled for {event.start_date}. Gate validation opens on event date.",
+                'gates_open_at': opens.isoformat(),
+                'message': f"⛔ Too early: gates for '{event.title}' open at {when}.",
                 'ticket': None,
                 'attendee_name': None,
                 'gate_name': gate_name,
@@ -632,7 +639,7 @@ class GateStatsView(APIView):
         total_checked_out = event.tickets.filter(status=EventTicket.Status.CHECKED_OUT).count()
         total_checked_in = currently_inside + total_checked_out
 
-        recent_logs = GateScanLog.objects.filter(event=event).select_related('ticket')[:15]
+        recent_logs = GateScanLog.objects.filter(event=event).select_related('ticket', 'scanned_by')[:15]
 
         return Response({
             'event_id': str(event.id),
@@ -643,6 +650,49 @@ class GateStatsView(APIView):
             'total_checked_in': total_checked_in,
             'total_checked_out': total_checked_out,
             'recent_scans': GateScanLogSerializer(recent_logs, many=True).data
+        })
+
+
+class GateScanLogListView(APIView):
+    """Full gate activity for the Attendees page: every scan, newest first, with filters.
+
+    GET /api/events/<id>/gate/logs/?gate=<gate id|none>&result=<success|duplicate|not_in|invalid|problem>
+        &scan_type=<gate_in|gate_out>&search=<name or ticket no.>&offset=0&limit=50
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, event_id):
+        event = get_object_or_404(Event, id=event_id)
+        if not can_operate_event(request.user, event):
+            return Response(NO_ACCESS, status=status.HTTP_403_FORBIDDEN)
+        logs = GateScanLog.objects.filter(event=event)
+        totals = {row['result']: row['n'] for row in logs.values('result').annotate(n=models.Count('id'))}
+        q = request.query_params
+        gate = q.get('gate')
+        if gate == 'none':
+            logs = logs.filter(gate__isnull=True)
+        elif gate and _is_uuid(gate):
+            logs = logs.filter(gate_id=gate)
+        result = q.get('result')
+        if result == 'problem':
+            logs = logs.exclude(result=GateScanLog.ScanResult.SUCCESS)
+        elif result in GateScanLog.ScanResult.values:
+            logs = logs.filter(result=result)
+        if q.get('scan_type') in GateScanLog.ScanType.values:
+            logs = logs.filter(scan_type=q['scan_type'])
+        search = (q.get('search') or '').strip()
+        if search:
+            logs = logs.filter(models.Q(ticket__attendee_name__icontains=search) | models.Q(ticket__ticket_number__icontains=search))
+        try:
+            offset = max(int(q.get('offset', 0)), 0)
+            limit = min(max(int(q.get('limit', 50)), 1), 200)
+        except ValueError:
+            offset, limit = 0, 50
+        page = logs.select_related('ticket', 'scanned_by')[offset:offset + limit]
+        return Response({
+            'count': logs.count(),
+            'totals': {r: totals.get(r, 0) for r in GateScanLog.ScanResult.values},
+            'results': GateScanLogSerializer(page, many=True).data,
         })
 
 
@@ -727,9 +777,12 @@ class StaffAssignmentManageView(APIView):
         if err:
             return err
 
-        staff_email = (request.data.get('staff_email') or '').strip().lower()
-        if not staff_email:
-            return Response({'error': 'staff_email is required'}, status=status.HTTP_400_BAD_REQUEST)
+        from apps.accounts import team
+        # One box on the clients: an email, or a mobile number (staff_phone also works)
+        staff_email, staff_phone, err_msg = team.read_identity(request.data, 'staff_email', 'staff_phone')
+        if err_msg:
+            return Response({'error': err_msg}, status=status.HTTP_400_BAD_REQUEST)
+        who = staff_email or staff_phone
 
         gate_id = request.data.get('gate_id')
         if gate_id:
@@ -746,31 +799,50 @@ class StaffAssignmentManageView(APIView):
         if not gate.is_active:
             return Response({'error': f'{gate.name} is closed. Reopen it before assigning staff.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        staff_user = User.objects.filter(email__iexact=staff_email).first()
+        staff_user = team.find_staff_identity(staff_email, staff_phone)
         user_created = False
         temp_password = None
+        access_extended = False
         if staff_user is None:
-            from apps.accounts.team import create_staff_account
-            staff_user, temp_password = create_staff_account(staff_email, event.organizer)
+            # New people: long-term team member, or (module temp_staff) only until this event is over
+            try:
+                access_until = team.requested_access(request.data, request.user, event)
+            except team.AccessError as e:
+                return e.response
+            first, _, last = (request.data.get('staff_name') or '').strip().partition(' ')
+            staff_user, temp_password = team.create_staff_account(
+                staff_email, event.organizer, first_name=first[:150], last_name=last.strip()[:150],
+                phone=staff_phone if not staff_email else (team.normalize_mobile(staff_phone) or ''),
+                access_until=access_until,
+            )
             user_created = True
         elif staff_user.role not in (User.Role.STAFF, User.Role.SUPERADMIN):
             return Response(
-                {'error': f'{staff_email} is a {staff_user.get_role_display().lower()} account, not a staff account. Use a different email for gate staff.'},
+                {'error': f'{who} is a {staff_user.get_role_display().lower()} account, not a staff account. Use a different email for gate staff.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        elif staff_user.role == User.Role.STAFF and not staff_user.team_owner_id:
-            staff_user.team_owner = event.organizer
-            staff_user.save(update_fields=['team_owner'])
+        else:
+            if staff_user.role == User.Role.STAFF and not staff_user.team_owner_id:
+                staff_user.team_owner = event.organizer
+                staff_user.save(update_fields=['team_owner'])
+            # Temporary staff put on another event keep access until that one is over too
+            access_extended = team.extend_for_event(staff_user, event)
 
         assignment, created = StaffGateAssignment.objects.update_or_create(
             staff=staff_user, event=event,
             defaults={'gate': gate, 'gate_name': gate.name, 'is_active': True}
         )
         data = assignment_data(assignment)
+        label = team.member_label(staff_user)
+        message = f'{label} assigned to {gate.name}' if created else f'{label} moved to {gate.name}'
+        if access_extended:
+            message += f". Their access now lasts until {timezone.localtime(staff_user.staff_access_until):%d %b, %I:%M %p}"
         data.update({
-            'message': f'{staff_user.email} assigned to {gate.name}' if created else f'{staff_user.email} moved to {gate.name}',
+            'message': message,
             'staff_created': user_created,
             'temporary_password': temp_password,
+            'sms_sent': team.send_invite_sms(staff_user, event.organizer, temp_password) if user_created else False,
+            'sign_in_id': team.public_email(staff_user.email) or team.normalize_mobile(staff_user.phone) or staff_user.phone,
             'event_title': event.title,
         })
         return Response(data, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
@@ -784,9 +856,10 @@ class StaffAssignmentManageView(APIView):
             return Response({'error': 'Assignment not found.'}, status=status.HTTP_404_NOT_FOUND)
         if not can_manage_event(request.user, assignment.event):
             return Response({'error': 'Only the event organizer can manage gate staff.'}, status=status.HTTP_403_FORBIDDEN)
-        email = assignment.staff.email
+        from apps.accounts.team import member_label
+        label = member_label(assignment.staff)
         assignment.delete()
-        return Response({'message': f'{email} removed from this event'})
+        return Response({'message': f'{label} removed from this event'})
 
 
 def _gate_payload(gates, event, include_staff):

@@ -23,6 +23,9 @@ class AppUser {
   /// Organizer marketplace access: `none`, `pending` or `approved`.
   final String marketplaceAccess;
 
+  /// Temporary (event-only) staff: when their sign-in stops. Null for everyone else.
+  final DateTime? staffAccessUntil;
+
   AppUser({
     required this.id,
     required this.email,
@@ -37,12 +40,19 @@ class AppUser {
     this.hasPassword = true,
     this.socialProviders = const [],
     this.marketplaceAccess = 'none',
+    this.staffAccessUntil,
   });
 
+  /// Name, else the email's first part, else the mobile number (staff added by mobile have no email).
   String get fullName {
     final name = '$firstName $lastName'.trim();
-    return name.isEmpty ? email.split('@').first : name;
+    if (name.isNotEmpty) return name;
+    if (email.isNotEmpty) return email.split('@').first;
+    return phoneNumber ?? '';
   }
+
+  /// Email, or the mobile number for accounts without one.
+  String get contactLine => email.isNotEmpty ? email : (phoneNumber ?? '');
 
   bool get isSuperAdmin => role == UserRole.superadmin;
   bool get isAdmin => role == UserRole.organizer || isSuperAdmin;
@@ -94,6 +104,7 @@ class AppUser {
           for (final p in json['social_providers'] as List) p.toString(),
       ],
       marketplaceAccess: json['marketplace_access']?.toString() ?? 'none',
+      staffAccessUntil: DateTime.tryParse(json['staff_access_until']?.toString() ?? '')?.toLocal(),
     );
   }
 
@@ -111,6 +122,7 @@ class AppUser {
         'has_password': hasPassword,
         'social_providers': socialProviders,
         'marketplace_access': marketplaceAccess,
+        'staff_access_until': staffAccessUntil?.toUtc().toIso8601String(),
       };
 
   String toJsonString() => jsonEncode(toJson());

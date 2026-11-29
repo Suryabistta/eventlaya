@@ -1,5 +1,5 @@
 import React from 'react'
-import { formatDate } from '@/lib/dates'
+import { formatDate, formatDateTime } from '@/lib/dates'
 import type { Event } from '@/services/api'
 import { Badge } from '@/components/ui'
 import { Ban, CalendarCheck2, CalendarClock } from 'lucide-react'
@@ -23,7 +23,11 @@ type NoticeContext = 'scanner' | 'tickets' | 'analytics'
  * A short heads-up when the event's phase changes what a page is for:
  * scans refused before/after the event, prices pointless after it.
  */
-export const PhaseNotice: React.FC<{ event: Parameters<typeof eventPhase>[0] & Pick<Event, 'title'>; context: NoticeContext; className?: string }> = ({
+export const PhaseNotice: React.FC<{
+  event: Parameters<typeof eventPhase>[0] & Pick<Event, 'title' | 'scanning_opens_at' | 'gates_open_at'>
+  context: NoticeContext
+  className?: string
+}> = ({
   event,
   context,
   className,
@@ -53,10 +57,18 @@ export const PhaseNotice: React.FC<{ event: Parameters<typeof eventPhase>[0] & P
   } else if (phase === 'draft' && context === 'scanner') {
     title = 'This event is a draft'
     body = 'Publish it before the event day so passes can be issued and scanned.'
-  } else if (phase === 'upcoming' && context === 'scanner' && daysUntil(event) >= 1) {
+  } else if (context === 'scanner' && event.scanning_opens_at && new Date(event.scanning_opens_at).getTime() > Date.now()) {
+    // Before the gates open (the organizer's time on Gates & scanners, else the day before the event)
     tone = 'info'
-    title = `Scanning opens on ${day}`
-    body = `${startsInText(event)}. Scans before the event day are refused, so use this time to test the camera and assign staff to gates.`
+    title = `Gates open ${formatDateTime(event.scanning_opens_at, 'medium')}`.replace(", ", " at ")
+    body = `${startsInText(event)}. Scans before then are refused, so use this time to test the camera and assign staff to gates.${
+      event.gates_open_at ? '' : ' Change the time on Gates & scanners.'
+    }`
+  } else if (phase === 'upcoming' && context === 'scanner' && !event.scanning_opens_at && daysUntil(event) >= 2) {
+    // Older data without scanning_opens_at: scans are accepted from the day before
+    tone = 'info'
+    title = `Scanning opens the day before ${day}`
+    body = `${startsInText(event)}. Scans earlier than that are refused, so use this time to test the camera and assign staff to gates.`
   } else {
     return null
   }

@@ -56,6 +56,10 @@ export interface Event {
   start_time?: string
   end_date?: string
   end_time?: string
+  /** Organizer's gates-open time (Gates & scanners); null = the day before the start date. Not on public pages. */
+  gates_open_at?: string | null
+  /** When passes can first be scanned (gates_open_at, else 00:00 the day before the start date) */
+  scanning_opens_at?: string
   capacity: number
   status: 'draft' | 'published' | 'ongoing' | 'completed' | 'cancelled'
   allow_registration: boolean

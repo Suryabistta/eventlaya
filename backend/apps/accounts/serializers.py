@@ -14,9 +14,16 @@ class UserSerializer(serializers.ModelSerializer):
                   'business_type', 'city', 'first_name', 'last_name', 'full_name',
                   'email_verified', 'email_verified_at', 'phone_verified', 'has_password', 'social_providers', 'date_joined',
                   'terms_accepted_at', 'terms_version', 'is_verified', 'must_change_password',
-                  'alert_bookings', 'alert_registrations', 'alert_applications']
+                  'alert_bookings', 'alert_registrations', 'alert_applications', 'staff_access_until']
         read_only_fields = ['id', 'marketplace_access', 'email_verified', 'email_verified_at', 'date_joined',
-                            'terms_accepted_at', 'terms_version', 'is_verified', 'must_change_password']
+                            'terms_accepted_at', 'terms_version', 'is_verified', 'must_change_password',
+                            'staff_access_until']
+
+    def to_representation(self, instance):
+        from .team import public_email
+        data = super().to_representation(instance)
+        data['email'] = public_email(data.get('email'))  # staff added by mobile number have no real email
+        return data
 
     def get_full_name(self, obj):
         return obj.get_full_name()

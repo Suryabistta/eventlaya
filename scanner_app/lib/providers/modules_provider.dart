@@ -37,11 +37,18 @@ class AppModule {
   /// Vendor & venue packages (needs [marketplace]).
   static const packages = 'packages';
 
+  /// Gate staff & team (onboarding staff, assigning gates).
+  static const staffManagement = 'staff_management';
+
+  /// Event-only (temporary) staff whose sign-in stops by itself (needs [staffManagement]).
+  static const tempStaff = 'temp_staff';
+
   /// Modules that only work when these others are on too.
   static const requires = <String, List<String>>{
     contests: [voting],
     judging: [voting, contests],
     paidVotes: [voting, contests, payments],
+    tempStaff: [staffManagement],
   };
 }
 

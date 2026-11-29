@@ -56,10 +56,11 @@ class PhaseCopy {
       case ScanWindow.closed:
         return 'This event has ended. Scans will be refused.';
       case ScanWindow.tooEarly:
-        final s = e.startDay;
-        return s == null
-            ? 'This event hasn\'t started yet. Scans will be refused until the day before.'
-            : 'Too early to scan. Gates open on ${day.format(DateTime(s.year, s.month, s.day - 1))}.';
+        // "Gates open" (organizer's time, else 00:00 the day before the start), as the server enforces it
+        final opens = e.scanOpensAt;
+        return opens == null
+            ? 'This event hasn\'t started yet. Scans before the gates open are refused.'
+            : 'Gates open at ${gatesOpenLabel(opens)}.\nScans before then are refused.';
       case ScanWindow.open:
         if (e.phaseAt(t) == EventPhase.ended) {
           final last = e.lastDay;
@@ -71,6 +72,9 @@ class PhaseCopy {
     }
   }
 }
+
+/// "5:00 PM, 28 Kartik": when the gates open (time first, BS date like the rest of the app).
+String gatesOpenLabel(DateTime d) => '${DateFormat('h:mm a').format(d)}, ${BsDate.format('d MMM', d)}';
 
 /// Small pill with the event's phase, e.g. "Live" or "In 3 days".
 class PhaseBadge extends StatelessWidget {

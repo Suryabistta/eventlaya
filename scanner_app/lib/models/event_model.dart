@@ -26,6 +26,13 @@ class EventModel {
   final bool registrationOpen;
   final String? registrationClosedReason;
 
+  /// "Gates open": the organizer's chosen time scanning starts (local), or null for the default.
+  final DateTime? gatesOpenAt;
+
+  /// When the server starts accepting scans: [gatesOpenAt], else 00:00 the day before the start date.
+  /// Null on older servers (then the day-before rule is applied here).
+  final DateTime? scanningOpensAt;
+
   EventModel({
     required this.id,
     required this.title,
@@ -42,6 +49,8 @@ class EventModel {
     this.endTime,
     this.registrationOpen = true,
     this.registrationClosedReason,
+    this.gatesOpenAt,
+    this.scanningOpensAt,
   });
 
   factory EventModel.fromJson(Map<String, dynamic> json) {
@@ -68,6 +77,8 @@ class EventModel {
       endTime: str('end_time'),
       registrationOpen: json['registration_open'] != false,
       registrationClosedReason: str('registration_closed_reason'),
+      gatesOpenAt: DateTime.tryParse(str('gates_open_at') ?? '')?.toLocal(),
+      scanningOpensAt: DateTime.tryParse(str('scanning_opens_at') ?? '')?.toLocal(),
     );
   }
 
@@ -86,6 +97,8 @@ class EventModel {
         'end_time': endTime,
         'registration_open': registrationOpen,
         'registration_closed_reason': registrationClosedReason,
+        'gates_open_at': gatesOpenAt?.toUtc().toIso8601String(),
+        'scanning_opens_at': scanningOpensAt?.toUtc().toIso8601String(),
       };
 
   static DateTime? _day(String? iso) {
@@ -148,16 +161,23 @@ class EventModel {
 
   EventPhase get phase => phaseAt(clock.now());
 
-  /// Whether the server will refuse gate scans today, mirroring its rules:
-  /// cancelled; more than a day before the start date; or more than a day
+  /// When scanning opens: the server's [scanningOpensAt], else (older servers)
+  /// 00:00 the day before the start date. Null when the start date is unknown.
+  DateTime? get scanOpensAt {
+    if (scanningOpensAt != null) return scanningOpensAt;
+    final start = startDay;
+    return start == null ? null : DateTime(start.year, start.month, start.day - 1);
+  }
+
+  /// Whether the server will refuse gate scans now, mirroring its rules:
+  /// cancelled; before the gates open ([scanOpensAt]); or more than a day
   /// after the last day (or marked completed).
   ScanWindow scanWindowAt(DateTime now) {
     final today = DateTime(now.year, now.month, now.day);
     if (phaseAt(now) == EventPhase.cancelled) return ScanWindow.cancelled;
-    final start = startDay, last = lastDay;
-    if (start != null && today.isBefore(DateTime(start.year, start.month, start.day - 1))) {
-      return ScanWindow.tooEarly;
-    }
+    final last = lastDay;
+    final opens = scanOpensAt;
+    if (opens != null && now.isBefore(opens)) return ScanWindow.tooEarly;
     if (status == 'completed' || (last != null && today.isAfter(DateTime(last.year, last.month, last.day + 1)))) {
       return ScanWindow.closed;
     }

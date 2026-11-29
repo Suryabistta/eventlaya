@@ -144,6 +144,9 @@ class Event(models.Model):
     reminders_sms = models.BooleanField(default=False)
     reminder_day_sent_at = models.DateTimeField(null=True, blank=True)
     reminder_soon_sent_at = models.DateTimeField(null=True, blank=True)
+    # Gates open (set on Gates & scanners): passes scan from this moment, even days before the event starts (badge
+    # pick-up, early check-in). Empty = from the day before the start date. Organizer-only, not on public pages.
+    gates_open_at = models.DateTimeField(null=True, blank=True)
     # Bib numbers (runs, races): every registration gets the next number from bib_start, shown on the pass
     bib_numbers = models.BooleanField(default=False)
     bib_start = models.PositiveIntegerField(default=1)
@@ -222,6 +225,14 @@ class Event(models.Model):
         if self.end_time:
             return timezone.make_aware(datetime.combine(last, self.end_time))
         return timezone.make_aware(datetime.combine(last + timedelta(days=1), time.min))
+
+    @property
+    def scanning_opens_at(self):
+        """When passes can first be scanned: the organizer's gates-open time, else the start of the day before."""
+        from django.utils import timezone
+        if self.gates_open_at:
+            return self.gates_open_at
+        return timezone.make_aware(datetime.combine(self.start_date - timedelta(days=1), time.min))
 
     def phase(self, now=None):
         """'draft', 'cancelled', 'upcoming', 'live' or 'ended' — derived from status and dates.

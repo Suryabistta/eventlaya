@@ -1,9 +1,12 @@
 import React, { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, CalendarPlus, DoorOpen, Plus, ScanLine, Trash2, UserPlus, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, CalendarPlus, Clock, DoorOpen, Plus, ScanLine, Trash2, UserPlus, X } from 'lucide-react'
 import { useCurrentEvent } from '@/lib/event-context'
-import { gateKindLabel, gatesApi, type EventGate, type GateKind, type GateStaff } from '@/lib/gates'
-import { TEAM_KEY, teamApi } from '@/lib/team'
+import { gateKindLabel, gatesApi, isEmail, isMobileNumber, staffKey, type EventGate, type GateKind, type GateStaff } from '@/lib/gates'
+import { fmtAccessUntil, TEAM_KEY, teamApi, toLocalInput } from '@/lib/team'
+import { api, type Event } from '@/services/api'
+import { formatDateTime } from '@/lib/dates'
+import { useModuleEnabled } from '@/lib/modules'
 import { StaffCredentialsModal, type StaffCredentials } from '@/components/StaffCredentialsModal'
 import { Badge, Button, ButtonLink, Card, CardHeader, EmptyState, ErrorState, IconButton, Input, PageHeader, Select, Skeleton, useToast } from '@/components/ui'
 import { cn } from '@/lib/utils'
@@ -72,6 +75,8 @@ export const GatesPage: React.FC = () => {
           </ButtonLink>
         }
       />
+
+      <GatesOpenCard key={`${currentEvent.id}-${currentEvent.gates_open_at ?? ""}`} event={currentEvent} />
 
       <AddGateForm eventId={currentEvent.id} existing={gates} />
 
@@ -301,7 +306,7 @@ const GateCard: React.FC<{ eventId: string; gate: EventGate; gates: EventGate[];
   const unassign = useMutation({
     mutationFn: (a: GateStaff) => gatesApi.unassign(a.id),
     onSuccess: (_r, a) => {
-      toast.success(`${a.staff_name || a.staff_email} removed from ${gate.name}`)
+      toast.success(`${a.staff_name || staffKey(a)} removed from ${gate.name}`)
       invalidate()
     },
     onError: (e) => toast.error("Couldn't remove staff", errText(e)),
@@ -388,15 +393,18 @@ const GateCard: React.FC<{ eventId: string; gate: EventGate; gates: EventGate[];
             {staff.map((a) => (
               <li key={a.id} className="flex items-center justify-between gap-3 py-2">
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-ink-900">{a.staff_name || a.staff_email}</p>
-                  <p className="truncate text-xs text-ink-500">{a.staff_email}</p>
+                  <p className="truncate text-sm font-medium text-ink-900">{a.staff_name || staffKey(a)}</p>
+                  <p className="truncate text-xs text-ink-500">
+                    {staffKey(a)}
+                    <AccessHint a={a} />
+                  </p>
                 </div>
                 <Button
                   variant="ghost"
                   size="sm"
                   loading={unassign.isPending && unassign.variables?.id === a.id}
                   onClick={() => unassign.mutate(a)}
-                  aria-label={`Remove ${a.staff_email} from ${gate.name}`}
+                  aria-label={`Remove ${a.staff_name || staffKey(a)} from ${gate.name}`}
                 >
                   Remove
                 </Button>
@@ -436,18 +444,32 @@ const AssignStaffPanel: React.FC<{ eventId: string; gate: EventGate; knownStaff:
   const invalidate = useInvalidateGates(eventId)
   const [email, setEmail] = useState('')
   const [emailError, setEmailError] = useState<string>()
+  const [name, setName] = useState('')
+  const tempOn = useModuleEnabled('temp_staff')
+  const [eventOnly, setEventOnly] = useState(true)
   const listId = `staff-emails-${gate.id}`
   const elsewhere = knownStaff.filter((a) => a.gate_id !== gate.id)
   const { data: team = [] } = useQuery({ queryKey: TEAM_KEY, queryFn: teamApi.list })
-  const inEvent = new Set(knownStaff.map((a) => a.staff_email.toLowerCase()))
-  const teamSuggestions = team.filter((m) => m.is_active && !inEvent.has(m.email.toLowerCase()))
+  const inEvent = new Set(knownStaff.map((a) => staffKey(a).toLowerCase()))
+  const teamSuggestions = team.filter((m) => m.is_active && !inEvent.has(m.sign_in_id.toLowerCase()))
+  // Someone typed who isn't on the team or at another gate: a new staff account will be created
+  const typed = email.trim().toLowerCase()
+  const known = Boolean(typed) && (elsewhere.some((a) => staffKey(a).toLowerCase() === typed) || team.some((m) => m.sign_in_id.toLowerCase() === typed || m.email.toLowerCase() === typed))
+  const isNew = Boolean(typed) && !known
 
   const assign = useMutation({
-    mutationFn: () => gatesApi.assign(eventId, gate.id, email.trim()),
+    mutationFn: () =>
+      gatesApi.assign(eventId, gate.id, email.trim(), isNew ? { staff_name: name.trim() || undefined, access: tempOn && eventOnly ? 'temporary' : 'team' } : {}),
     onSuccess: (res) => {
       if (res.staff_created && res.temporary_password) {
-        onCredentials({ email: res.staff_email, password: res.temporary_password, name: res.staff_name || undefined, reason: 'created' })
-        toast.success(`Staff account created for ${res.staff_email}`, `Assigned to ${gate.name}.`)
+        onCredentials({
+          signInId: res.sign_in_id,
+          password: res.temporary_password,
+          name: res.staff_name || undefined,
+          reason: 'created',
+          smsTo: res.sms_sent ? res.staff_phone : undefined,
+        })
+        toast.success(`Staff account created for ${res.staff_name || res.sign_in_id}`, `Assigned to ${gate.name}.`)
       } else toast.success(res.message)
       invalidate()
       onDone()
@@ -461,7 +483,7 @@ const AssignStaffPanel: React.FC<{ eventId: string; gate: EventGate; knownStaff:
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
     const v = email.trim()
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return setEmailError('Enter an email like name@example.com.')
+    if (!isEmail(v) && !isMobileNumber(v)) return setEmailError('Enter a mobile number like 98XXXXXXXX, or an email like name@example.com.')
     setEmailError(undefined)
     assign.mutate()
   }
@@ -475,11 +497,13 @@ const AssignStaffPanel: React.FC<{ eventId: string; gate: EventGate; knownStaff:
         </IconButton>
       </div>
       <Input
-        label="Staff email"
-        type="email"
+        label="Mobile number or email"
+        type="text"
         list={listId}
         autoFocus
-        placeholder="name@example.com"
+        placeholder="98XXXXXXXX or name@example.com"
+        autoCapitalize="none"
+        spellCheck={false}
         value={email}
         error={emailError}
         onChange={(e) => {
@@ -488,18 +512,37 @@ const AssignStaffPanel: React.FC<{ eventId: string; gate: EventGate; knownStaff:
         }}
         hint={
           elsewhere.length || teamSuggestions.length
-            ? 'Pick someone from your team or another gate, or enter a new email to create a staff account.'
-            : "If there's no account for this email yet, we'll create a staff account."
+            ? 'Pick someone from your team or another gate, or enter a new mobile number or email to create a staff account.'
+            : "New people get a staff account. With a mobile number, we text them how to sign in."
         }
       />
+      {isNew && (
+        <>
+          <Input label="Their name" placeholder="Optional" value={name} onChange={(e) => setName(e.target.value)} maxLength={150} />
+          {tempOn && (
+            <label className="flex cursor-pointer items-start gap-2.5 text-sm text-ink-800">
+              <input
+                type="checkbox"
+                checked={eventOnly}
+                onChange={(e) => setEventOnly(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 rounded border-ink-300 text-brand-600 focus:ring-brand-500/30"
+              />
+              <span>
+                Only for this event
+                <span className="block text-xs text-ink-500">Their sign-in stops 12 hours after the event ends. Untick to add them to your team for good.</span>
+              </span>
+            </label>
+          )}
+        </>
+      )}
       <datalist id={listId}>
         {elsewhere.map((a) => (
-          <option key={a.id} value={a.staff_email}>
+          <option key={a.id} value={staffKey(a)}>
             {a.staff_name ? `${a.staff_name}, ` : ''}now at {a.gate_name}
           </option>
         ))}
         {teamSuggestions.map((m) => (
-          <option key={m.id} value={m.email}>
+          <option key={m.id} value={m.sign_in_id}>
             {m.name ? `${m.name}, ` : ''}on your team
           </option>
         ))}
@@ -526,10 +569,11 @@ const UnplacedStaffRow: React.FC<{ eventId: string; assignment: GateStaff; gates
   const invalidate = useInvalidateGates(eventId)
   const [gateId, setGateId] = useState(gates[0]?.id ?? '')
   const assign = useMutation({
-    mutationFn: () => gatesApi.assign(eventId, gateId, assignment.staff_email),
+    mutationFn: () => gatesApi.assign(eventId, gateId, staffKey(assignment)),
     onSuccess: (res) => {
       toast.success(res.message)
-      if (res.temporary_password) onCredentials({ email: res.staff_email, password: res.temporary_password, name: res.staff_name || undefined, reason: 'created' })
+      if (res.temporary_password)
+        onCredentials({ signInId: res.sign_in_id, password: res.temporary_password, name: res.staff_name || undefined, reason: 'created', smsTo: res.sms_sent ? res.staff_phone : undefined })
       invalidate()
     },
     onError: (e) => toast.error("Couldn't assign staff", errText(e)),
@@ -537,7 +581,7 @@ const UnplacedStaffRow: React.FC<{ eventId: string; assignment: GateStaff; gates
   const unassign = useMutation({
     mutationFn: () => gatesApi.unassign(assignment.id),
     onSuccess: () => {
-      toast.success(`${assignment.staff_email} removed from this event`)
+      toast.success(`${assignment.staff_name || staffKey(assignment)} removed from this event`)
       invalidate()
     },
     onError: (e) => toast.error("Couldn't remove staff", errText(e)),
@@ -545,11 +589,14 @@ const UnplacedStaffRow: React.FC<{ eventId: string; assignment: GateStaff; gates
   return (
     <li className="flex flex-wrap items-end gap-3 px-5 py-3">
       <div className="min-w-0 flex-1 basis-48">
-        <p className="truncate text-sm font-medium text-ink-900">{assignment.staff_name || assignment.staff_email}</p>
-        <p className="truncate text-xs text-ink-500">{assignment.staff_email}</p>
+        <p className="truncate text-sm font-medium text-ink-900">{assignment.staff_name || staffKey(assignment)}</p>
+        <p className="truncate text-xs text-ink-500">
+          {staffKey(assignment)}
+          <AccessHint a={assignment} />
+        </p>
       </div>
       {gates.length > 0 && (
-        <Select label={`Gate for ${assignment.staff_email}`} value={gateId} onChange={(e) => setGateId(e.target.value)} containerClassName="w-48 [&_label]:sr-only">
+        <Select label={`Gate for ${assignment.staff_name || staffKey(assignment)}`} value={gateId} onChange={(e) => setGateId(e.target.value)} containerClassName="w-48 [&_label]:sr-only">
           {gates.map((g) => (
             <option key={g.id} value={g.id}>
               {g.name}
@@ -564,5 +611,108 @@ const UnplacedStaffRow: React.FC<{ eventId: string; assignment: GateStaff; gates
         Remove
       </Button>
     </li>
+  )
+}
+
+/** " · Temporary until 12 Dec, 6:00 pm" or " · Access ended" for event-only staff */
+const AccessHint: React.FC<{ a: GateStaff }> = ({ a }) =>
+  a.staff_access_ended ? (
+    <span className="font-medium text-red-700"> · Access ended</span>
+  ) : a.staff_access_until ? (
+    <span className="text-marigold-800"> · Temporary until {fmtAccessUntil(a.staff_access_until)}</span>
+  ) : null
+
+/** When passes can first be scanned. Organizer-only: never shown on the public event page. */
+const GatesOpenCard: React.FC<{ event: Event }> = ({ event }) => {
+  const toast = useToast()
+  const qc = useQueryClient()
+  const [value, setValue] = useState(() => toLocalInput(event.gates_open_at ?? null))
+  const [error, setError] = useState<string>()
+  const [editing, setEditing] = useState(false)
+
+  const save = useMutation({
+    mutationFn: (gates_open_at: string | null) => api.updateEvent(event.id, { gates_open_at }),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: ['events'] })
+      setEditing(false)
+      setValue(toLocalInput(res.gates_open_at ?? null))
+      toast.success(res.gates_open_at ? `Gates open ${formatDateTime(res.gates_open_at, 'medium')}` : 'Gates open the day before the event')
+    },
+    onError: (e) => setError(errText(e).replace(/^gates_open_at: /, '')),
+  })
+
+  const opens = event.scanning_opens_at
+  const custom = Boolean(event.gates_open_at)
+  return (
+    <Card className="p-4 sm:p-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex min-w-0 gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700" aria-hidden>
+            <Clock className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <h2 className="font-semibold text-ink-900">Gates open</h2>
+            <p className="text-sm text-ink-600">
+              {opens ? formatDateTime(opens, 'medium') : 'The day before the event'}
+              {!custom && <span className="text-ink-500"> (default: the day before the event)</span>}
+            </p>
+            <p className="mt-1 text-xs text-ink-500">
+              Passes can be scanned from this time, at every gate. It can be days before the event starts, for example for badge
+              pick-up. Only you and your staff see it.
+            </p>
+          </div>
+        </div>
+        {!editing && (
+          <div className="flex shrink-0 gap-2 pl-[52px] sm:pl-0">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setEditing(true)
+                setError(undefined)
+              }}
+            >
+              {custom ? 'Change' : 'Set a time'}
+            </Button>
+            {custom && (
+              <Button variant="ghost" size="sm" loading={save.isPending && save.variables === null} onClick={() => save.mutate(null)}>
+                Use default
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+      {editing && (
+        <form
+          className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!value) return setError('Pick a date and time.')
+            save.mutate(new Date(value).toISOString())
+          }}
+        >
+          <Input
+            label="Gates open at"
+            type="datetime-local"
+            value={value}
+            onChange={(e) => {
+              setValue(e.target.value)
+              setError(undefined)
+            }}
+            error={error}
+            containerClassName="sm:w-72"
+          />
+          <div className="flex gap-2">
+            <Button type="submit" size="sm" loading={save.isPending && save.variables !== null}>
+              Save
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setEditing(false)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      )}
+    </Card>
   )
 }

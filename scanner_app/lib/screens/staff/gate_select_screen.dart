@@ -49,14 +49,22 @@ class _GateSelectScreenState extends ConsumerState<GateSelectScreen> {
     if (s.currentEvent != event) notifier.setCurrentEvent(event);
 
     String gateName;
+    final gates = ref.read(gatesProvider(event.id)).valueOrNull;
     if (s.gateLocked && s.gate != null) {
       gateName = s.gate!.name;
+    } else if (gates != null && gates.isEmpty) {
+      // No gates set up: they can still scan; check-ins count at the main entrance
+      notifier.useNoGate();
+      gateName = 'the main entrance';
     } else {
-      final gates = ref.read(gatesProvider(event.id)).valueOrNull;
-      final gate = _gate;
+      final picked = _gate;
       final usesGateList = gates != null;
+      // A gate remembered by name only (older app versions) → the event's gate with that name
+      final gate = usesGateList && picked != null && picked.id.isEmpty
+          ? (gates.where((g) => g.name == picked.name).firstOrNull ?? picked)
+          : picked;
       if (gate == null || gate.name.trim().isEmpty || (usesGateList && gate.id.isEmpty)) {
-        AppToast.error(context, usesGateList && gates.isEmpty ? 'Ask your organizer to set up gates first' : 'Choose a gate');
+        AppToast.error(context, 'Choose a gate');
         return;
       }
       if (usesGateList && !gates.any((g) => g.id == gate.id)) {
@@ -107,7 +115,7 @@ class _GateSelectScreenState extends ConsumerState<GateSelectScreen> {
               ListRow(
                 leading: InitialsAvatar(name: user?.fullName ?? 'Staff'),
                 title: user?.fullName ?? 'Gate staff',
-                subtitle: user?.email,
+                subtitle: user?.contactLine,
                 trailing: const StatusBadge('Gate staff', tone: Tone.brand, dot: false),
               ),
             ],
@@ -116,7 +124,21 @@ class _GateSelectScreenState extends ConsumerState<GateSelectScreen> {
         SliverToBoxAdapter(child: _eventSection(assigned)),
         if (event != null)
           SliverToBoxAdapter(
-            child: state.gateLocked && state.gate != null
+            child: !state.gateLocked && ref.watch(gatesProvider(event.id)).valueOrNull?.isEmpty == true
+                ? const GroupedSection(
+                    header: 'Gate',
+                    footer: 'This event has no gates set up, so you can scan right away. '
+                        'Check-ins count at the main entrance.',
+                    separatorInset: 58,
+                    children: [
+                      ListRow(
+                        leading: RowIcon(Icons.door_front_door_outlined, background: AppColors.success),
+                        title: mainEntranceName,
+                        subtitle: 'Entry and exit',
+                      ),
+                    ],
+                  )
+                : state.gateLocked && state.gate != null
                 ? GroupedSection(
                     header: 'Gate',
                     footer: 'Assigned by your organizer.',

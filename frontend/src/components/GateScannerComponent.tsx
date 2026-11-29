@@ -136,9 +136,14 @@ interface Props {
   onScanComplete?: () => void
 }
 
+/** Gate name logged for scans at events without gates (the API accepts a free-text gate name). */
+export const MAIN_ENTRANCE = 'Main entrance'
+
 export const GateScannerComponent: React.FC<Props> = ({ eventId, gates, lockedGate, onGateChange, onScanComplete }) => {
+  // No gates set up (or none open): scans still work and are logged at the main entrance
+  const noGates = !lockedGate && gates.length === 0
   const modeAllowed = (mode: ScanType) =>
-    lockedGate ? gateAllows(lockedGate.kind, mode) : gates.some((g) => gateAllows(g.kind, mode))
+    noGates || (lockedGate ? gateAllows(lockedGate.kind, mode) : gates.some((g) => gateAllows(g.kind, mode)))
   const [scanType, setScanType] = useState<ScanType>(() => (modeAllowed('gate_in') ? 'gate_in' : 'gate_out'))
   const compatible = lockedGate ? [lockedGate] : gates.filter((g) => gateAllows(g.kind, scanType))
   const [chosenId, setChosenId] = useState<string | undefined>(lockedGate?.id)
@@ -159,8 +164,8 @@ export const GateScannerComponent: React.FC<Props> = ({ eventId, gates, lockedGa
 
   const scannerRef = useRef<Html5Qrcode | null>(null)
   // The camera callback is registered once, so it reads current settings through refs
-  const settings = useRef({ scanType, gateName, gateId, soundEnabled, eventId })
-  settings.current = { scanType, gateName, gateId, soundEnabled, eventId }
+  const settings = useRef({ scanType, gateName, gateId, soundEnabled, eventId, noGates })
+  settings.current = { scanType, gateName, gateId, soundEnabled, eventId, noGates }
   const busy = useRef(false)
   const lastToken = useRef<{ token: string; at: number } | null>(null)
   const seq = useRef(0)
@@ -223,10 +228,10 @@ export const GateScannerComponent: React.FC<Props> = ({ eventId, gates, lockedGa
 
     busy.current = true
     setIsProcessing(true)
-    const { scanType: type, gateName: gate, gateId: gId, eventId: id } = settings.current
+    const { scanType: type, gateName: gate, gateId: gId, eventId: id, noGates: anyGate } = settings.current
     try {
-      if (!gId) throw new ScanRequestError('Pick a gate before scanning.', 400)
-      const res = await postScan(id, { qr_token: token, scan_type: type, gate_id: gId })
+      if (!gId && !anyGate) throw new ScanRequestError('Pick a gate before scanning.', 400)
+      const res = await postScan(id, { qr_token: token, scan_type: type, ...(gId ? { gate_id: gId } : { gate_name: MAIN_ENTRANCE }) })
       const d = describeScan(res, type)
       feedback(d.tone)
       setLast({ seq: ++seq.current, ...d, ticket: res.ticket ?? undefined, at: new Date(), gate })
@@ -333,6 +338,14 @@ export const GateScannerComponent: React.FC<Props> = ({ eventId, gates, lockedGa
                 <span className="ml-auto hidden shrink-0 text-xs text-ink-500 sm:inline">{gateKindLabel[lockedGate.kind]}</span>
               </div>
               <p className="text-xs text-ink-500">Assigned by your organizer</p>
+            </div>
+          ) : noGates ? (
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <p className="text-sm font-medium text-ink-800">Gate</p>
+              <div className="flex h-[38px] items-center gap-2 rounded-[10px] border border-ink-200 bg-ink-50 px-3 text-sm text-ink-900">
+                <span className="truncate font-medium">{MAIN_ENTRANCE}</span>
+              </div>
+              <p className="text-xs text-ink-500">No gates set up. Check-ins count at the main entrance.</p>
             </div>
           ) : (
             <Select

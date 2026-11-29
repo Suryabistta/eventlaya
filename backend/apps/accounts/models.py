@@ -35,6 +35,11 @@ class User(AbstractUser):
         'self', null=True, blank=True, on_delete=models.SET_NULL, related_name='team_members',
         help_text='For staff accounts: the organizer whose team this person is on.',
     )
+    # Temporary staff (module temp_staff): sign-in stops at this moment (by default ~12 hours after their event ends).
+    # Null = long-term team member, who keeps access until the organizer removes them.
+    staff_access_until = models.DateTimeField(
+        null=True, blank=True, help_text='Temporary staff only: they cannot sign in after this time.',
+    )
     # Proven by a 6-digit email code (apps.accounts.verification) or a social login with a provider-verified email.
     # Tickets registered under this email are attached to the account once it is verified.
     email_verified = models.BooleanField(default=False)
@@ -78,6 +83,14 @@ class User(AbstractUser):
         self.sessions_valid_after = timezone.now()
         if save:
             self.save(update_fields=['sessions_valid_after', 'updated_at'])
+
+    def staff_access_ended(self, now=None):
+        """True for temporary staff whose access end time has passed."""
+        from django.utils import timezone
+        return bool(
+            self.role == self.Role.STAFF and self.staff_access_until
+            and (now or timezone.now()) >= self.staff_access_until
+        )
 
     @property
     def is_superadmin(self):

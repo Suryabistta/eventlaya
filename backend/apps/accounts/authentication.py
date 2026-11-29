@@ -11,13 +11,19 @@ def issued_before_revocation(token, user):
     return bool(cutoff and (iat is None or iat < int(cutoff.timestamp())))
 
 
+STAFF_ACCESS_ENDED = 'Your staff access for this event has ended. Ask the organizer if you need it again.'
+
+
 class JWTAuthentication(BaseJWTAuthentication):
-    """simplejwt auth that also rejects tokens issued before User.sessions_valid_after."""
+    """simplejwt auth that also rejects tokens issued before User.sessions_valid_after, and temporary staff whose
+    access has ended (User.staff_access_until)."""
 
     def get_user(self, validated_token):
         user = super().get_user(validated_token)
         if issued_before_revocation(validated_token, user):
             raise AuthenticationFailed('You were signed out. Sign in again.', code='session_revoked')
+        if user.staff_access_ended():
+            raise AuthenticationFailed(STAFF_ACCESS_ENDED, code='staff_access_ended')
         return user
 
 

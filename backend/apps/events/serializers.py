@@ -49,13 +49,21 @@ class EventTicketSerializer(serializers.ModelSerializer):
 class GateScanLogSerializer(serializers.ModelSerializer):
     ticket_number = serializers.CharField(source='ticket.ticket_number', read_only=True)
     attendee_name = serializers.CharField(source='ticket.attendee_name', read_only=True)
+    ticket_id = serializers.UUIDField(source='ticket.id', read_only=True)
+    gate_id = serializers.UUIDField(read_only=True, allow_null=True)
+    # Who scanned: staff member's name (or mobile / email), the organizer, or '' for older rows
+    scanned_by_name = serializers.SerializerMethodField()
 
     class Meta:
         model = GateScanLog
         fields = [
-            'id', 'ticket_number', 'attendee_name', 'scan_type',
-            'result', 'gate_name', 'device_info', 'scanned_at'
+            'id', 'ticket_id', 'ticket_number', 'attendee_name', 'scan_type',
+            'result', 'gate_id', 'gate_name', 'scanned_by_name', 'device_info', 'scanned_at'
         ]
+
+    def get_scanned_by_name(self, obj):
+        from apps.accounts.team import member_label
+        return member_label(obj.scanned_by) if obj.scanned_by_id else ''
 
 
 from django.utils.text import slugify
@@ -105,6 +113,8 @@ class EventSerializer(serializers.ModelSerializer):
     def get_phone_required(self, obj):
         return True
 
+    scanning_opens_at = serializers.DateTimeField(read_only=True)
+
     def get_applications_closed_reason(self, obj):
         return obj.applications_closed_reason() if obj.applications_enabled else None
 
@@ -120,6 +130,7 @@ class EventSerializer(serializers.ModelSerializer):
             'tagline', 'category', 'category_name', 'event_kind', 'is_featured', 'phase', 'registration_open', 'registration_closed_reason', 'applications_closed_reason', 'hidden_by_admin', 'hidden_reason',
             'max_tickets_per_order', 'show_spots_left',
             'managed_by', 'managed_by_logo', 'show_managed_by', 'hide_organizer', 'managed_by_label', 'ticket_layout', 'show_seat_number', 'registration_mode', 'cta_label', 'external_register_enabled', 'external_register_url',
+            'gates_open_at', 'scanning_opens_at',
             'tickets_enabled', 'date_tba', 'applications_enabled', 'application_form', 'applications_close', 'application_cta', 'registration_opens',
             'phone_required', 'arrival_alerts', 'reminders_enabled', 'reminders_sms', 'bib_numbers', 'bib_start',
             'parent', 'parent_title',
@@ -278,6 +289,11 @@ class EventSerializer(serializers.ModelSerializer):
 
         # Stages (docs/plan-2026-11-event-journeys.md)
         get = lambda k, d=None: attrs.get(k, getattr(self.instance, k, d) if self.instance else d)  # noqa: E731
+        # Gates open (Gates & scanners): must be before the event ends, or nobody could ever be scanned in
+        if attrs.get('gates_open_at') and get('start_date'):
+            probe = Event(start_date=get('start_date'), end_date=get('end_date'), end_time=get('end_time'))
+            if attrs['gates_open_at'] >= probe.ends_at:
+                raise serializers.ValidationError({'gates_open_at': 'Gates must open before the event ends.'})
         if get('applications_enabled', False):
             close = get('applications_close')
             if not close:
@@ -428,11 +444,17 @@ class EventGateSerializer(serializers.ModelSerializer):
 
 
 def assignment_data(a):
+    from apps.accounts.team import public_email
+    until = a.staff.staff_access_until
     return {
         'id': str(a.id),
         'staff_id': str(a.staff.id),
-        'staff_name': a.staff.get_full_name() or a.staff.username,
-        'staff_email': a.staff.email,
+        'staff_name': a.staff.get_full_name() or public_email(a.staff.email) or a.staff.phone or a.staff.username,
+        'staff_email': public_email(a.staff.email),
+        'staff_phone': a.staff.phone,
+        # Temporary staff (module temp_staff): when their sign-in stops; None for long-term team members
+        'staff_access_until': until.isoformat() if until else None,
+        'staff_access_ended': a.staff.staff_access_ended(),
         'gate_id': str(a.gate_id) if a.gate_id else None,
         'gate_name': a.gate.name if a.gate_id else a.gate_name,
         'gate': {'id': str(a.gate.id), 'name': a.gate.name, 'kind': a.gate.kind, 'is_vip': a.gate.is_vip} if a.gate_id else None,

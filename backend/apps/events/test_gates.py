@@ -241,3 +241,53 @@ class GateScanRulesTests(GateTestBase):
         self.assertEqual(self.client.get(self.url('tickets/')).status_code, 200)
         self.client.force_authenticate(self.admin)
         self.assertEqual(self.client.get(self.url('tickets/')).status_code, 200)
+
+
+class GatesOpenTests(GateTestBase):
+    """Event.gates_open_at (Gates & scanners): passes scan from that moment, not before; hidden from public pages."""
+
+    def scan(self):
+        return self.client.post(self.url('gate/scan/'), {'qr_token': self.ticket.qr_token, 'scan_type': 'gate_in',
+                                                         'gate_id': str(self.main.id)}, format='json')
+
+    def test_scans_before_gates_open_are_refused(self):
+        from django.utils import timezone
+        self.client.force_authenticate(self.organizer)
+        later = timezone.now() + timedelta(hours=2)
+        res = self.client.patch(f'/api/events/{self.event.id}/', {'gates_open_at': later.isoformat()}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.data)
+        refused = self.scan()
+        self.assertEqual(refused.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(refused.data['result'], 'early_date')
+        self.assertIn('open at', refused.data['message'])
+        self.ticket.refresh_from_db()
+        self.assertFalse(self.ticket.is_attended)
+
+    def test_gates_can_open_days_before_the_event(self):
+        from django.utils import timezone
+        self.event.start_date = date.today() + timedelta(days=5)
+        self.event.end_date = self.event.start_date
+        self.event.gates_open_at = timezone.now() - timedelta(minutes=5)
+        self.event.save()
+        self.client.force_authenticate(self.organizer)
+        self.assertEqual(self.scan().status_code, status.HTTP_200_OK)
+
+    def test_without_gates_open_the_day_before_rule_stays(self):
+        self.event.start_date = date.today() + timedelta(days=3)
+        self.event.end_date = self.event.start_date
+        self.event.save()
+        self.client.force_authenticate(self.organizer)
+        self.assertEqual(self.scan().data['result'], 'early_date')
+
+    def test_gates_open_must_be_before_the_event_ends_and_is_not_public(self):
+        from django.utils import timezone
+        self.client.force_authenticate(self.organizer)
+        too_late = self.event.ends_at + timedelta(hours=1)
+        res = self.client.patch(f'/api/events/{self.event.id}/', {'gates_open_at': too_late.isoformat()}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.event.gates_open_at = timezone.now()
+        self.event.save()
+        self.client.force_authenticate(None)
+        public = self.client.get(f'/api/events/public/{self.event.slug}/')
+        self.assertEqual(public.status_code, status.HTTP_200_OK)
+        self.assertNotIn('gates_open_at', public.data)

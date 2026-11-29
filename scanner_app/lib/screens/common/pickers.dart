@@ -7,6 +7,20 @@ import '../../ui/ui.dart';
 import 'event_phase.dart';
 import 'format.dart';
 
+/// Date (Nepali calendar), then time. Null when either step is cancelled.
+Future<DateTime?> pickDateTime(
+  BuildContext context, {
+  required DateTime initial,
+  required DateTime firstDate,
+  required DateTime lastDate,
+}) async {
+  final d = await showBsDatePicker(context: context, initialDate: initial, firstDate: firstDate, lastDate: lastDate);
+  if (d == null || !context.mounted) return null;
+  final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(initial));
+  if (t == null) return null;
+  return DateTime(d.year, d.month, d.day, t.hour, t.minute);
+}
+
 /// Bottom sheet to change the gate. Returns the chosen gate; for servers
 /// without per-event gates the result has an empty id and a typed name.
 Future<GateModel?> showGatePicker(

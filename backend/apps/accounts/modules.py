@@ -62,6 +62,8 @@ MODULES = [
      'applications close.', 'CalendarClock', 24, ['organizer', 'staff', 'attendee']),
     ('organizer_alerts', 'Organizer email alerts', 'Email the organizer when someone registers, buys tickets or applies '
      'to one of their events.', 'BellRing', 25, ['organizer']),
+    ('temp_staff', 'Event-only staff', 'Temporary gate staff: their sign-in stops by itself when their event ends, or at '
+     'a time the organizer picks. Requires Gate Staff & Team.', 'Timer', 26, ['organizer']),
 ]
 
 # A module is only on when every module it requires is on too (for the same user).
@@ -70,6 +72,7 @@ MODULE_REQUIRES = {
     'judging': ['contests'],
     'paid_votes': ['contests', 'payments'],
     'packages': ['marketplace'],
+    'temp_staff': ['staff_management'],
 }
 ROLES = ['superadmin', 'organizer', 'staff', 'attendee', 'vendor']
 

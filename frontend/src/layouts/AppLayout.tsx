@@ -32,6 +32,7 @@ import {
   DoorOpen,
   PieChart,
   UsersRound,
+  Users,
   Ticket,
   MessageCircle,
   Star,
@@ -160,6 +161,8 @@ const eventTools = (x: NavExtras): NavGroup => {
       roles: ORGANIZER,
     },
   ]
+  // The guest list with check-in, arrivals and gate activity (events with tickets or registration)
+  if (k && k !== 'pageant') items.push({ label: 'Attendees', to: '/app/attendees', icon: Users, roles: ORGANIZER })
   // Always listed while the module is on, so organizers can find it; the page explains how to turn the stage on
   if (k === 'pageant' || x.applications || (k && x.applicationsModule)) {
     items.push({ label: 'Applications', to: '/app/applications', icon: Inbox, roles: ORGANIZER, badge: x.applicationsPending })

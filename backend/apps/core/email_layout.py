@@ -221,13 +221,16 @@ def render(*, brand, title, preheader='', name=None, paragraphs=(), code=None, c
 
 def send_branded(to, subject, *, event=None, brand=None, from_email=None, reply_to=None, fail_silently=True, **content):
     """Render and send one email. Returns True when it was handed to the mail server."""
+    # Staff invited by mobile number get a stand-in address on the reserved .invalid domain: never mail it
+    recipients = [to] if isinstance(to, str) else list(to or [])
+    to = [r for r in recipients if r and not r.lower().endswith('.invalid')]
     if not to:
         return False
     brand = brand or brand_for(event)
     if from_email is None:
         from_email = from_address(brand)
     text, html = render(brand=brand, **content)
-    msg = EmailMultiAlternatives(subject, text, from_email, [to] if isinstance(to, str) else list(to),
+    msg = EmailMultiAlternatives(subject, text, from_email, to,
                                  reply_to=reply_to or ([brand.reply_to] if brand.reply_to else None))
     msg.attach_alternative(html, 'text/html')
     try:
