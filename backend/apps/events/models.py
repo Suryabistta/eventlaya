@@ -79,6 +79,23 @@ class Event(models.Model):
     show_managed_by = models.BooleanField(default=False)
     # Wording before the name: Managed by, Co-organized by, In partnership with... (blank = Managed by)
     managed_by_label = models.CharField(max_length=40, blank=True)
+    # Credits at the bottom of every pass (module pass_credits): "Organised by" the organizer, and the Managed-by
+    # credit. Each switched on separately by the organizer (Tickets → On the pass), shown as a logo or as text, with
+    # its own wording, name and logo for the pass. Blank = the organizer's profile / the event's partner credit above.
+    class PassCreditStyle(models.TextChoices):
+        LOGO = 'logo', 'Logo'
+        TEXT = 'text', 'Text'
+
+    pass_show_organizer = models.BooleanField(default=False)
+    pass_organizer_style = models.CharField(max_length=4, choices=PassCreditStyle.choices, default=PassCreditStyle.LOGO)
+    pass_organizer_label = models.CharField(max_length=40, blank=True)
+    pass_organizer_name = models.CharField(max_length=120, blank=True)
+    pass_organizer_logo = models.CharField(max_length=500, blank=True, help_text='Image URL from /api/uploads/')
+    pass_show_managed_by = models.BooleanField(default=False)
+    pass_managed_by_style = models.CharField(max_length=4, choices=PassCreditStyle.choices, default=PassCreditStyle.LOGO)
+    pass_managed_by_label = models.CharField(max_length=40, blank=True)
+    pass_managed_by_name = models.CharField(max_length=120, blank=True)
+    pass_managed_by_logo = models.CharField(max_length=500, blank=True, help_text='Image URL from /api/uploads/')
     # Set by the superadmin (Admin → Featured events): listed first on the events page, with a badge
     is_featured = models.BooleanField(default=False, db_index=True)
     # Superadmin only: hide the "Organised by" line and organizer name on the public event page
@@ -147,6 +164,8 @@ class Event(models.Model):
     # Gates open (set on Gates & scanners): passes scan from this moment, even days before the event starts (badge
     # pick-up, early check-in). Empty = from the day before the start date. Organizer-only, not on public pages.
     gates_open_at = models.DateTimeField(null=True, blank=True)
+    # Show gates_open_at to attendees ("Gates open 10:00 AM" on passes and pass emails); off = organizer and staff only
+    show_gates_open = models.BooleanField(default=False)
     # Bib numbers (runs, races): every registration gets the next number from bib_start, shown on the pass
     bib_numbers = models.BooleanField(default=False)
     bib_start = models.PositiveIntegerField(default=1)

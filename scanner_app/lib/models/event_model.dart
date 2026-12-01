@@ -1,4 +1,5 @@
 import 'package:clock/clock.dart';
+import 'pass_credit.dart';
 
 /// Where an event is in its lifecycle. Computed by the server in Nepal time.
 enum EventPhase { draft, upcoming, live, ended, cancelled }
@@ -33,6 +34,12 @@ class EventModel {
   /// Null on older servers (then the day-before rule is applied here).
   final DateTime? scanningOpensAt;
 
+  /// Gates-open time attendees see on their pass: set only when the organizer chose to show it (local).
+  final DateTime? passGatesOpen;
+
+  /// Organised by / Managed by at the bottom of passes (module pass_credits); empty when off.
+  final List<PassCredit> passCredits;
+
   EventModel({
     required this.id,
     required this.title,
@@ -51,6 +58,8 @@ class EventModel {
     this.registrationClosedReason,
     this.gatesOpenAt,
     this.scanningOpensAt,
+    this.passGatesOpen,
+    this.passCredits = const [],
   });
 
   factory EventModel.fromJson(Map<String, dynamic> json) {
@@ -79,6 +88,8 @@ class EventModel {
       registrationClosedReason: str('registration_closed_reason'),
       gatesOpenAt: DateTime.tryParse(str('gates_open_at') ?? '')?.toLocal(),
       scanningOpensAt: DateTime.tryParse(str('scanning_opens_at') ?? '')?.toLocal(),
+      passGatesOpen: DateTime.tryParse(str('pass_gates_open') ?? '')?.toLocal(),
+      passCredits: PassCredit.listFrom(json['pass_credits']),
     );
   }
 
@@ -99,6 +110,8 @@ class EventModel {
         'registration_closed_reason': registrationClosedReason,
         'gates_open_at': gatesOpenAt?.toUtc().toIso8601String(),
         'scanning_opens_at': scanningOpensAt?.toUtc().toIso8601String(),
+        'pass_gates_open': passGatesOpen?.toUtc().toIso8601String(),
+        'pass_credits': [for (final c in passCredits) c.toJson()],
       };
 
   static DateTime? _day(String? iso) {

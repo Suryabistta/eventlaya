@@ -64,6 +64,8 @@ MODULES = [
      'to one of their events.', 'BellRing', 25, ['organizer']),
     ('temp_staff', 'Event-only staff', 'Temporary gate staff: their sign-in stops by itself when their event ends, or at '
      'a time the organizer picks. Requires Gate Staff & Team.', 'Timer', 26, ['organizer']),
+    ('pass_credits', 'Credits on passes', 'Organizers show "Organised by" and "Managed by" names and logos under the '
+     'venue on attendee passes.', 'BadgeCheck', 27, ['organizer']),
 ]
 
 # A module is only on when every module it requires is on too (for the same user).

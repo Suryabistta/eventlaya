@@ -5,7 +5,7 @@ import { CalendarDays, ExternalLink, MapPin, Printer, QrCode, Star, Ticket as Ti
 import { VerifiedBadge } from '@/components/VerifiedBadge'
 import type { Ticket } from '@/services/api'
 import { accountApi, mediaUrl, type MyTicket } from '@/lib/account'
-import { eventWhen, sortPasses } from '@/lib/event-page'
+import { eventWhen, gatesOpenLabel, sortPasses } from '@/lib/event-page'
 import { phaseMeta } from '@/lib/phase'
 import { useModuleEnabled } from '@/lib/modules'
 import { reviewsApi, type Review } from '@/lib/reviews'
@@ -151,6 +151,8 @@ export const MyTicketsPage: React.FC = () => {
           eventTitle={printing[0].event.title}
           eventLocation={printing[0].event.location}
           eventDate={whenOf(printing[0].event).shortDate}
+          gatesOpen={gatesOpenLabel(printing[0].event.pass_gates_open, printing[0].event.start_date)}
+          credits={printing[0].event.pass_credits}
         />
       )}
       {pass && (
@@ -159,6 +161,8 @@ export const MyTicketsPage: React.FC = () => {
           eventTitle={pass.event.title}
           eventLocation={pass.event.location}
           eventDate={whenOf(pass.event).shortDate}
+          gatesOpen={gatesOpenLabel(pass.event.pass_gates_open, pass.event.start_date)}
+          credits={pass.event.pass_credits}
           onClose={() => setPass(null)}
         />
       )}

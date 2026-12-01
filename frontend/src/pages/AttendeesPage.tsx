@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { CalendarPlus, DoorOpen, LogIn, LogOut, ScanLine, Search, UserCheck, Users, UserX } from 'lucide-react'
 import { api, request, type Ticket } from '@/services/api'
 import { useCurrentEvent } from '@/lib/event-context'
+import { eventWhen, gatesOpenLabel } from '@/lib/event-page'
 import { gatesApi } from '@/lib/gates'
 import { AttendeesCard, fmtTime, GUEST_LIST_GATE } from '@/components/AttendeesCard'
 import { TicketPassModal } from '@/components/TicketPassModal'
@@ -193,6 +194,9 @@ export const AttendeesPage: React.FC = () => {
           ticket={selectedTicket}
           eventTitle={currentEvent.title}
           eventLocation={currentEvent.location}
+          eventDate={eventWhen(currentEvent).shortDate}
+          gatesOpen={gatesOpenLabel(currentEvent.pass_gates_open, currentEvent.start_date)}
+          credits={currentEvent.pass_credits}
           onClose={() => setSelectedTicket(null)}
         />
       )}

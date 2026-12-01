@@ -39,6 +39,29 @@ def from_email(event):
     _name, address = parseaddr(default)
     return formataddr((f'{brand} via Eventlaya', address or 'passes@eventlaya.com'))
 
+def pass_credit_rows(event):
+    """[(label, name, logo)] for the pass credits (module pass_credits) in an email. Mail clients need full https links:
+    site paths get the event's site in front; anything else shows the name instead of the logo."""
+    from apps.events.pass_credits import pass_credits
+    rows = []
+    for c in pass_credits(event):
+        logo = (c['logo'] or '').strip()
+        if logo.startswith('/'):
+            logo = site_url(event) + logo
+        logo = logo if logo.startswith('https://') else None
+        if c['name'] or logo:
+            rows.append((c['label'], c['name'], logo))
+    return rows
+
+
+def pass_details(event, title):
+    """Event / When / Gates open (when the organizer set it) / Where rows of a pass email."""
+    from .email_layout import event_when, gates_open_text
+    gates = gates_open_text(event)
+    return [('Event', title), ('When', event_when(event)), *([('Gates open', gates)] if gates else []),
+            ('Where', event.location or 'To be announced')]
+
+
 def payment_receipt(order):
     """[(label, value)] for the payment part of an order email: amount, how it was paid, reference."""
     if order is None:
@@ -64,7 +87,7 @@ def payment_receipt(order):
 def send_ticket_email(ticket, event, order=None):
     """The attendee's pass: ticket number, when/where, payment receipt and a button to the QR pass."""
     from apps.events.sub_events import display_title
-    from .email_layout import event_when, send_branded
+    from .email_layout import send_branded
     title = display_title(event)  # "Main event › Sub-event" for a sub-event
     receipt = payment_receipt(order if order is not None else (ticket.order if ticket.order_id else None))
     ok = send_branded(
@@ -73,7 +96,8 @@ def send_ticket_email(ticket, event, order=None):
         name=ticket.attendee_name,
         paragraphs=[f"Your place at {title} is confirmed. Show the QR code on your pass at the entrance."],
         code=ticket.ticket_number, code_label='Ticket number',
-        details=[('Event', title), ('When', event_when(event)), ('Where', event.location or 'To be announced'), *receipt],
+        details=[*pass_details(event, title), *receipt],
+        credits=pass_credit_rows(event),
         button=('View my QR pass', pass_url(ticket)),
         after=['Save the pass on your phone or take a screenshot so it works without internet at the gate.'],
         links=[('Event page', event_url(event))],
@@ -164,15 +188,15 @@ def send_order_email(order, tickets, event):
     if len(tickets) == 1:
         return send_ticket_email(tickets[0], event, order)
     from apps.events.sub_events import display_title
-    from .email_layout import event_when, send_branded
+    from .email_layout import send_branded
     title = display_title(event)  # "Main event › Sub-event" for a sub-event
     ok = send_branded(
         order.buyer_email, f"Your {len(tickets)} passes: {title}", event=event,
         title=f'Your {len(tickets)} passes are ready', preheader=f'Order {order.reference} for {title}',
         name=order.buyer_name,
         paragraphs=[f"Here are the passes for {title}. Each person shows their own QR code at the entrance."],
-        details=[('Event', title), ('When', event_when(event)), ('Where', event.location or 'To be announced'),
-                 ('Order', order.reference), *payment_receipt(order)],
+        details=[*pass_details(event, title), ('Order', order.reference), *payment_receipt(order)],
+        credits=pass_credit_rows(event),
         items=[(t.attendee_name, f"{t.ticket_type_name or 'Ticket'} · {t.ticket_number}", ('View pass', pass_url(t))) for t in tickets],
         after=['Forward each guest the link to their own pass, or show them from your phone.'],
         links=[('Event page', event_url(event))],

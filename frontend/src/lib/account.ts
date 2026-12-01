@@ -1,4 +1,4 @@
-import { request, type AuthUser, type EventPhase, type Ticket } from '@/services/api'
+import { request, type AuthUser, type EventPhase, type PassCredit, type Ticket } from '@/services/api'
 import type { InquirySlot } from './availability'
 
 const json = (body: unknown) => JSON.stringify(body)
@@ -38,6 +38,10 @@ export interface MyTicketEvent {
   phase: EventPhase
   organizer_name: string
   organizer_verified?: boolean
+  /** Organised by / Managed by under the venue on the pass (module pass_credits) */
+  pass_credits?: PassCredit[]
+  /** The organizer's gates-open time, shown on the pass (null when not set) */
+  pass_gates_open?: string | null
 }
 
 export interface MyTicket extends Omit<Ticket, 'ticket_type'> {

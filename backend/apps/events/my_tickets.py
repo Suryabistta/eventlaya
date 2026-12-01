@@ -5,6 +5,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import EventTicket
+from .pass_credits import pass_credits, pass_gates_open
 from .seats import visible_seat
 from .sub_events import display_title
 
@@ -35,6 +36,8 @@ def event_summary(event, request=None):
         'phase': event.phase(),
         'organizer_name': org.organization_name or org.get_full_name() or 'Organizer',
         'organizer_verified': org.is_verified,
+        'pass_credits': pass_credits(event),
+        'pass_gates_open': pass_gates_open(event),
     }
 
 

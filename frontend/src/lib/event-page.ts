@@ -136,6 +136,15 @@ export const fmtClock = (t: string | Date) => {
   return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
 }
 
+/** "10:00 AM" when the gates open on the start day, else "Sat, 13 Mangsir 2083, 6:00 PM"; undefined when not set. */
+export function gatesOpenLabel(iso: string | null | undefined, startDate?: string | null) {
+  if (!iso) return undefined
+  const at = new Date(iso)
+  if (Number.isNaN(at.getTime())) return undefined
+  const day = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`
+  return day === startDate ? fmtClock(at) : `${formatDate(at, 'weekday')}, ${fmtClock(at)}`
+}
+
 export function eventWhen(e: Pick<Event, 'start_date' | 'start_time' | 'end_date' | 'end_time'>) {
   const start = toDate(e.start_date, e.start_time)
   const startLabel = `${fmtDay(start)}${e.start_time ? `, ${fmtClock(start)}` : ''}`
@@ -325,7 +334,7 @@ export const sortPasses = <T extends Pick<Ticket, 'guest_number' | 'created_at' 
 
 export interface PublicPass {
   ticket: Ticket
-  event: Pick<Event, 'id' | 'title' | 'slug' | 'location' | 'start_date'> & {
+  event: Pick<Event, 'id' | 'title' | 'slug' | 'location' | 'start_date' | 'pass_credits' | 'pass_gates_open'> & {
     start_time?: string | null
     end_date?: string | null
     end_time?: string | null

@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowDown,
   ArrowUp,
+  BadgeCheck,
   CalendarPlus,
   Check,
   DoorOpen,
@@ -22,6 +23,7 @@ import {
 } from 'lucide-react'
 import { useCurrentEvent } from '@/lib/event-context'
 import { useModuleEnabled } from '@/lib/modules'
+import { PassCredits } from '@/components/TicketPassModal'
 import { EventPaymentOptions } from '@/pages/payments/EventPaymentOptions'
 import { eventPhase } from '@/lib/phase'
 import { PhaseNotice } from '@/components/PhaseBadge'
@@ -45,9 +47,9 @@ import {
   type TicketType,
   type TicketTypeInput,
 } from '@/lib/tickets'
-import { Badge, Button, ButtonLink, Card, CardHeader, EmptyState, ErrorState, IconButton, Input, Modal, PageHeader, Skeleton, useToast } from '@/components/ui'
+import { Badge, Button, ButtonLink, Card, CardHeader, EmptyState, ErrorState, IconButton, ImageUpload, Input, Modal, PageHeader, Skeleton, useToast } from '@/components/ui'
 import { cn } from '@/lib/utils'
-import { api, type Event } from '@/services/api'
+import { api, type Event, type PassCredit, type PassCreditStyle } from '@/services/api'
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong. Try again.')
 
@@ -66,6 +68,7 @@ export const TicketsPage: React.FC = () => {
   const [params, setParams] = useSearchParams()
   const eventId = currentEvent?.id
   const paymentsOn = useModuleEnabled('payments')
+  const creditsOn = useModuleEnabled('pass_credits')
 
   // /app/tickets?event=<id> (from the event form) selects that event in the shared switcher
   const wanted = params.get('event')
@@ -169,6 +172,7 @@ export const TicketsPage: React.FC = () => {
             startCollapsed={types.length > 1 || types.some((t) => t.sold > 0) || ['ended', 'cancelled'].includes(eventPhase(currentEvent))}
           />
           <OrderSettings key={`order-${eventId}`} event={currentEvent} />
+          {creditsOn && <PassCreditsSettings key={`credits-${eventId}`} event={currentEvent} />}
           {paymentsOn && <EventPaymentOptions key={`pay-${eventId}`} eventId={currentEvent.id} />}
           <TypeList eventId={currentEvent.id} types={types} onAdd={() => setEditing('new')} onEdit={setEditing} />
           <PromoSection
@@ -520,6 +524,192 @@ const OrderSettings: React.FC<{ event: Event }> = ({ event }) => {
         />
       </div>
     </Card>
+  )
+}
+
+/* ---------- On the pass: Organised by / Managed by (module pass_credits) ---------- */
+
+type CreditKind = PassCredit['kind']
+interface CreditDraft {
+  show: boolean
+  style: PassCreditStyle
+  label: string
+  name: string
+  logo: string
+}
+
+const CREDIT_FIELDS = {
+  organizer: { show: 'pass_show_organizer', style: 'pass_organizer_style', label: 'pass_organizer_label', name: 'pass_organizer_name', logo: 'pass_organizer_logo' },
+  managed_by: { show: 'pass_show_managed_by', style: 'pass_managed_by_style', label: 'pass_managed_by_label', name: 'pass_managed_by_name', logo: 'pass_managed_by_logo' },
+} as const
+const CREDIT_KINDS: CreditKind[] = ['organizer', 'managed_by']
+const CREDIT_TITLES: Record<CreditKind, { title: string; fallbackLabel: string; namePlaceholder: string }> = {
+  organizer: { title: 'Organiser', fallbackLabel: 'Organised by', namePlaceholder: 'Your organization' },
+  managed_by: { title: 'Partner', fallbackLabel: 'Managed by', namePlaceholder: 'e.g. eventlaya' },
+}
+
+const creditDraft = (e: Event, k: CreditKind): CreditDraft => {
+  const f = CREDIT_FIELDS[k]
+  return { show: Boolean(e[f.show]), style: e[f.style] ?? 'logo', label: e[f.label] ?? '', name: e[f.name] ?? '', logo: e[f.logo] ?? '' }
+}
+
+/** Same rules as the server (apps/events/pass_credits.py): blank fields fall back to the defaults. */
+function previewCredit(k: CreditKind, d: CreditDraft, def?: { label: string; name: string; logo: string | null }): PassCredit | null {
+  if (!d.show) return null
+  const name = d.name.trim() || def?.name || ''
+  const logo = d.style === 'logo' ? d.logo || def?.logo || null : null
+  if (!name && !logo) return null
+  return { kind: k, label: d.label.trim() || def?.label || CREDIT_TITLES[k].fallbackLabel, name, logo }
+}
+
+/** "Organised by" and "Managed by" at the bottom of every pass, each as a logo or text, customizable for the pass. */
+const PassCreditsSettings: React.FC<{ event: Event }> = ({ event }) => {
+  const toast = useToast()
+  const qc = useQueryClient()
+  const hidden = Boolean(event.hide_organizer)
+  const defaults = event.pass_credit_defaults ?? undefined
+  const fromEvent = (e: Event) => ({ organizer: creditDraft(e, 'organizer'), managed_by: creditDraft(e, 'managed_by') })
+  const [drafts, setDrafts] = useState(() => fromEvent(event))
+  const saved = fromEvent(event)
+  const dirty = JSON.stringify(drafts) !== JSON.stringify(saved)
+  const update = (k: CreditKind, patch: Partial<CreditDraft>) => setDrafts((d) => ({ ...d, [k]: { ...d[k], ...patch } }))
+
+  const save = useMutation({
+    mutationFn: () => {
+      const body: Partial<Event> = {}
+      for (const k of CREDIT_KINDS) {
+        const f = CREDIT_FIELDS[k]
+        const d = drafts[k]
+        Object.assign(body, { [f.show]: d.show, [f.style]: d.style, [f.label]: d.label.trim(), [f.name]: d.name.trim(), [f.logo]: d.logo })
+      }
+      return api.updateEvent(event.id, body)
+    },
+    onSuccess: (ev) => {
+      setDrafts(fromEvent(ev))
+      const shown = ev.pass_credits?.length ?? 0
+      toast.success(shown ? 'Passes updated' : 'Nothing at the bottom of the pass', shown ? 'Every pass for this event shows it now, including ones already sent.' : 'Passes show the event details only.')
+      void qc.invalidateQueries({ queryKey: ['events'] })
+      void qc.invalidateQueries({ queryKey: ['publicEvent'] })
+    },
+    onError: (e) => toast.error("Couldn't save that", errText(e)),
+  })
+
+  const preview = CREDIT_KINDS.map((k) => (k === 'organizer' && hidden ? null : previewCredit(k, drafts[k], defaults?.[k]))).filter((c): c is PassCredit => c !== null)
+
+  return (
+    <Card className="divide-y divide-ink-100">
+      <div className="flex min-w-0 items-start gap-3 p-4 sm:px-5">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600">
+          <BadgeCheck className="h-5 w-5" aria-hidden />
+        </span>
+        <div className="min-w-0">
+          <p className="font-semibold text-ink-900">On the pass</p>
+          <p className="text-sm text-ink-500">Show who is behind the event at the bottom of every pass: on screen, in the downloaded image and when printed. Use a logo or just text.</p>
+        </div>
+      </div>
+      <form
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault()
+          save.mutate()
+        }}
+        className="grid gap-x-8 gap-y-6 p-4 sm:px-5 sm:pl-[68px] lg:grid-cols-[minmax(0,1fr)_minmax(0,340px)]"
+      >
+        <div className="space-y-6">
+          {CREDIT_KINDS.map((k) => (
+            <CreditEditor
+              key={k}
+              kind={k}
+              draft={drafts[k]}
+              fallback={defaults?.[k]}
+              disabledReason={k === 'organizer' && hidden ? 'The Eventlaya team has hidden the organizer for this event.' : undefined}
+              onChange={(patch) => update(k, patch)}
+            />
+          ))}
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" loading={save.isPending} disabled={!dirty}>
+              Save
+            </Button>
+            {dirty && (
+              <Button type="button" variant="ghost" onClick={() => setDrafts(saved)} disabled={save.isPending}>
+                Cancel
+              </Button>
+            )}
+          </div>
+        </div>
+        <div className="lg:sticky lg:top-4 lg:self-start">
+          <div className="rounded-2xl border border-ink-100 bg-white p-4 shadow-xs" aria-label="Preview of the bottom of the pass">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">Preview</p>
+            <p className="mt-2 inline-block rounded-lg bg-emerald-50 px-3 py-1.5 text-sm font-semibold text-emerald-800">Free</p>
+            {preview.length > 0 ? <PassCredits credits={preview} className="mt-3" /> : <p className="mt-3 border-t border-ink-100 pt-3 text-sm text-ink-400">Nothing below the payment line.</p>}
+          </div>
+          {dirty && <p className="mt-2 text-xs text-ink-500">Not saved yet.</p>}
+        </div>
+      </form>
+    </Card>
+  )
+}
+
+/** One credit: on/off, logo or text, and its wording, name and logo for the pass (blank = the default shown). */
+const CreditEditor: React.FC<{
+  kind: CreditKind
+  draft: CreditDraft
+  fallback?: { label: string; name: string; logo: string | null }
+  disabledReason?: string
+  onChange: (patch: Partial<CreditDraft>) => void
+}> = ({ kind, draft: d, fallback, disabledReason, onChange }) => {
+  const t = CREDIT_TITLES[kind]
+  const label = d.label.trim() || fallback?.label || t.fallbackLabel
+  const shownName = d.name.trim() || fallback?.name || ''
+  return (
+    <fieldset className="space-y-3">
+      <legend className="sr-only">{t.title}</legend>
+      <Switch
+        checked={d.show && !disabledReason}
+        disabled={Boolean(disabledReason)}
+        onChange={(v) => onChange({ show: v })}
+        label={
+          <>
+            {label} {shownName && <span className="font-semibold">{shownName}</span>}
+          </>
+        }
+        hint={disabledReason ?? (d.show ? undefined : 'Off: not on the pass.')}
+      />
+      {d.show && !disabledReason && (
+        <div className="space-y-4 rounded-xl border border-ink-100 bg-ink-50/60 p-4">
+          <Segmented<PassCreditStyle>
+            label={`Show ${t.title.toLowerCase()} as`}
+            value={d.style}
+            onChange={(style) => onChange({ style })}
+            options={[
+              { value: 'logo', label: 'Logo' },
+              { value: 'text', label: 'Text' },
+            ]}
+          />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input label="Wording" maxLength={40} placeholder={fallback?.label || t.fallbackLabel} value={d.label} onChange={(e) => onChange({ label: e.target.value })} />
+            <Input
+              label="Name"
+              maxLength={120}
+              placeholder={fallback?.name || t.namePlaceholder}
+              hint={d.style === 'text' ? 'Shown as text on the pass.' : 'Shown when there is no logo.'}
+              value={d.name}
+              onChange={(e) => onChange({ name: e.target.value })}
+            />
+          </div>
+          {d.style === 'logo' && (
+            <ImageUpload
+              label="Logo for the pass"
+              kind="logo"
+              shape="square"
+              hint={fallback?.logo ? 'Optional. Leave empty to use the current logo.' : 'Upload a logo, or the name shows instead.'}
+              value={d.logo || null}
+              onChange={(url) => onChange({ logo: url ?? '' })}
+            />
+          )}
+        </div>
+      )}
+    </fieldset>
   )
 }
 

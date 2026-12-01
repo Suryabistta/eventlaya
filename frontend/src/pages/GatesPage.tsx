@@ -622,7 +622,7 @@ const AccessHint: React.FC<{ a: GateStaff }> = ({ a }) =>
     <span className="text-marigold-800"> · Temporary until {fmtAccessUntil(a.staff_access_until)}</span>
   ) : null
 
-/** When passes can first be scanned. Organizer-only: never shown on the public event page. */
+/** When passes can first be scanned. Organizer-only unless they show it on attendee passes (show_gates_open). */
 const GatesOpenCard: React.FC<{ event: Event }> = ({ event }) => {
   const toast = useToast()
   const qc = useQueryClient()
@@ -640,6 +640,15 @@ const GatesOpenCard: React.FC<{ event: Event }> = ({ event }) => {
     },
     onError: (e) => setError(errText(e).replace(/^gates_open_at: /, '')),
   })
+  const showOnPass = useMutation({
+    mutationFn: (show_gates_open: boolean) => api.updateEvent(event.id, { show_gates_open }),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: ['events'] })
+      toast.success(res.show_gates_open ? 'Gates open time is on passes' : 'Gates open time is off passes', res.show_gates_open ? 'Attendees see it under the date, including on passes already sent.' : 'Only you and your staff see it now.')
+    },
+    onError: (e) => toast.error("Couldn't save that", errText(e)),
+  })
+  const shown = showOnPass.isPending ? Boolean(showOnPass.variables) : Boolean(event.show_gates_open)
 
   const opens = event.scanning_opens_at
   const custom = Boolean(event.gates_open_at)
@@ -658,7 +667,7 @@ const GatesOpenCard: React.FC<{ event: Event }> = ({ event }) => {
             </p>
             <p className="mt-1 text-xs text-ink-500">
               Passes can be scanned from this time, at every gate. It can be days before the event starts, for example for badge
-              pick-up. Only you and your staff see it.
+              pick-up. {custom ? 'Attendees see it only if you show it on their passes below.' : 'Only you and your staff see it.'}
             </p>
           </div>
         </div>
@@ -712,6 +721,23 @@ const GatesOpenCard: React.FC<{ event: Event }> = ({ event }) => {
             </Button>
           </div>
         </form>
+      )}
+      {custom && !editing && (
+        <label className="mt-4 flex cursor-pointer items-start gap-3 border-t border-ink-100 pt-4 sm:pl-[52px]">
+          <input
+            type="checkbox"
+            checked={shown}
+            disabled={showOnPass.isPending}
+            onChange={(e) => showOnPass.mutate(e.target.checked)}
+            className="mt-0.5 h-4 w-4 shrink-0 rounded border-ink-300 text-brand-600 focus:ring-brand-500/30"
+          />
+          <span>
+            <span className="block text-sm font-medium text-ink-900">Show on attendee passes</span>
+            <span className="mt-0.5 block text-xs text-ink-500">
+              Passes and pass emails show “Gates open {opens ? formatDateTime(opens, 'medium') : ''}” under the event date.
+            </span>
+          </span>
+        </label>
       )}
     </Card>
   )

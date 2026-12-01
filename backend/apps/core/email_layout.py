@@ -124,6 +124,36 @@ def event_when(event):
     return out
 
 
+def gates_open_text(event):
+    """'10:00 AM' when the gates open on the start day, else 'Sat, 13 Mangsir 2083 · 6:00 PM'; '' when not set or
+    not shown to attendees (Event.show_gates_open)."""
+    from django.utils import timezone
+    from .bs import bs_text
+    from apps.events.pass_credits import pass_gates_open
+    opens = pass_gates_open(event)
+    if not opens:
+        return ''
+    at = timezone.localtime(opens)
+    clock = at.strftime('%I:%M %p').lstrip('0')
+    start = event.start_date
+    if isinstance(start, str):
+        start = datetime.date.fromisoformat(start)
+    return clock if at.date() == start else f'{bs_text(at.date(), weekday=True)} · {clock}'
+
+
+def _credits_html(credits):
+    """Organised by / Managed by under the details: small label, then the logo (https only) or the name."""
+    cells = []
+    for label, name, logo in credits:
+        mark = (f'<img src="{escape(logo)}" alt="{escape(name or label)}" height="28" '
+                f'style="display:block;height:28px;width:auto;max-width:140px;border:0;">' if logo else
+                f'<div style="font-size:14px;font-weight:700;color:{INK};">{escape(name)}</div>')
+        cells.append(f'<td valign="top" width="{100 // len(credits)}%" style="padding:0 12px 0 0;">'
+                     f'<div style="font-size:12px;color:{MUTED};margin:0 0 6px;">{escape(label)}</div>{mark}</td>')
+    return (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
+            f'style="margin:-8px 0 22px;"><tr>{"".join(cells)}</tr></table>')
+
+
 def _p(text, color=INK, size=15, extra=''):
     return (f'<p style="margin:0 0 14px;font-size:{size}px;line-height:1.6;color:{color};{extra}">'
             f'{escape(text).replace(chr(10), "<br>")}</p>')
@@ -137,9 +167,10 @@ def _button(label, url, color):
 
 
 def render(*, brand, title, preheader='', name=None, paragraphs=(), code=None, code_label='', details=(),
-           items=(), button=None, after=(), links=()):
+           items=(), button=None, after=(), links=(), credits=()):
     """(text, html). `details`: [(label, value)] rows; `items`: [(title, subtitle, (button label, url))] rows
-    (one per pass in an order); `after`: smaller paragraphs under the button; `links`: [(label, url)] footer links."""
+    (one per pass in an order); `after`: smaller paragraphs under the button; `links`: [(label, url)] footer links;
+    `credits`: [(label, name, https logo or None)] under the details (Organised by / Managed by on passes)."""
     c = brand.color
     # ── plain text
     t = []
@@ -151,6 +182,7 @@ def render(*, brand, title, preheader='', name=None, paragraphs=(), code=None, c
     if details:
         width = max(len(k) for k, _ in details)
         t.append('\n'.join(f'{k.ljust(width)} : {v}' for k, v in details))
+    t += [f'{label} {name}' for label, name, _logo in credits if name]
     for it_title, it_sub, it_btn in items:
         t.append(f'{it_title}\n{it_sub}' + (f'\n{it_btn[0]}: {it_btn[1]}' if it_btn else ''))
     if button:
@@ -179,6 +211,8 @@ def render(*, brand, title, preheader='', name=None, paragraphs=(), code=None, c
             f'<td style="padding:10px 0 10px 12px;border-bottom:1px solid {LINE};font-size:14px;color:{INK};font-weight:600;text-align:right;">'
             f'{escape(str(v))}</td></tr>' for k, v in details)
         body.append(f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 22px;border-top:1px solid {LINE};">{rows}</table>')
+    if credits:
+        body.append(_credits_html(credits))
     if items:
         rows = ''.join(
             f'<tr><td style="padding:12px 0;border-bottom:1px solid {LINE};"><div style="font-size:15px;font-weight:700;color:{INK};">{escape(a)}</div>'

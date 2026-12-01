@@ -21,6 +21,7 @@ import { useCurrentEvent } from '@/lib/event-context'
 import { gatesApi, type EventGate } from '@/lib/gates'
 import { GateScannerComponent, MAIN_ENTRANCE, describeScan, postScan, type ScanType } from '@/components/GateScannerComponent'
 import { TicketPassModal } from '@/components/TicketPassModal'
+import { gatesOpenLabel } from '@/lib/event-page'
 import { PhaseNotice } from '@/components/PhaseBadge'
 import {
   Badge,
@@ -462,6 +463,8 @@ export const GateScannerPage: React.FC = () => {
           eventTitle={currentEvent.title}
           eventLocation={currentEvent.location}
           eventDate={passDate(currentEvent.start_date, currentEvent.start_time)}
+          gatesOpen={gatesOpenLabel(currentEvent.pass_gates_open, currentEvent.start_date)}
+          credits={currentEvent.pass_credits}
           onClose={() => setSelectedTicket(null)}
         />
       )}

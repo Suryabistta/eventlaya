@@ -1,5 +1,6 @@
 import '../../core/media_url.dart';
 import '../../models/event_model.dart';
+import '../../models/pass_credit.dart';
 import '../../models/ticket_type_model.dart';
 import 'public_event.dart';
 
@@ -68,6 +69,12 @@ class StoredPass {
 
   bool get isLandscape => passLayout == 'landscape';
 
+  /// When the gates open (ISO), shown under the date; null unless the organizer shows it on passes.
+  final String? gatesOpen;
+
+  /// Organised by / Managed by at the bottom of the pass (module pass_credits).
+  final List<PassCredit> passCredits;
+
   const StoredPass({
     required this.ticketNumber,
     required this.qrToken,
@@ -101,6 +108,8 @@ class StoredPass {
     this.seatNumber = '',
     this.bibNumber = '',
     this.passLayout = 'vertical',
+    this.gatesOpen,
+    this.passCredits = const [],
   });
 
   static String? _payStatus(Object? p) => p is Map ? p['status']?.toString() : null;
@@ -141,6 +150,8 @@ class StoredPass {
       seatNumber: t['seat_number']?.toString() ?? '',
       bibNumber: t['bib_number']?.toString() ?? '',
       passLayout: t['pass_layout']?.toString() ?? 'vertical',
+      gatesOpen: e.base.passGatesOpen?.toUtc().toIso8601String(),
+      passCredits: e.base.passCredits,
     );
   }
 
@@ -192,6 +203,8 @@ class StoredPass {
       seatNumber: s(t, 'seat_number') ?? '',
       bibNumber: s(t, 'bib_number') ?? '',
       passLayout: s(t, 'pass_layout') ?? 'vertical',
+      gatesOpen: s(e, 'pass_gates_open'),
+      passCredits: PassCredit.listFrom(e['pass_credits']),
     );
   }
 
@@ -240,6 +253,8 @@ class StoredPass {
       seatNumber: s('seat_number') ?? '',
       bibNumber: s('bib_number') ?? '',
       passLayout: s('pass_layout') ?? 'vertical',
+      gatesOpen: s('pass_gates_open'),
+      passCredits: PassCredit.listFrom(j['pass_credits']),
     );
   }
 
@@ -276,6 +291,8 @@ class StoredPass {
         'seat_number': seatNumber,
         'bib_number': bibNumber,
         'pass_layout': passLayout,
+        'pass_gates_open': gatesOpen,
+        'pass_credits': [for (final c in passCredits) c.toJson()],
       };
 
   /// Stable identity across sources.
@@ -303,6 +320,8 @@ class StoredPass {
         startTime: startTime,
         endDate: endDate,
         endTime: endTime,
+        passGatesOpen: DateTime.tryParse(gatesOpen ?? '')?.toLocal(),
+        passCredits: passCredits,
       );
 
   EventPhase get phase => event.phase;

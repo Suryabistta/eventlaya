@@ -5,7 +5,7 @@ import { AlertCircle, Ban, CalendarDays, ExternalLink, MapPin, Printer, Ticket a
 import { TicketPass, PrintablePass } from '@/components/TicketPassModal'
 import { DownloadPassButton } from '@/components/DownloadPassButton'
 import { Button, ButtonLink, Card, EmptyState, ErrorState, Skeleton } from '@/components/ui'
-import { eventWhen, getPublicPass } from '@/lib/event-page'
+import { eventWhen, gatesOpenLabel, getPublicPass } from '@/lib/event-page'
 import { ApiError } from '@/services/api'
 
 const isNotFound = (err: unknown) => (err instanceof ApiError && err.status === 404) || (err instanceof Error && /not found|\(404\)/i.test(err.message))
@@ -62,7 +62,7 @@ export const PublicPassPage: React.FC = () => {
 
   const { ticket, event } = data
   const when = eventWhen({ start_date: event.start_date, start_time: event.start_time ?? undefined, end_date: event.end_date ?? undefined, end_time: event.end_time ?? undefined })
-  const meta = { eventTitle: event.title, eventLocation: event.location, eventDate: when.shortDate }
+  const meta = { eventTitle: event.title, eventLocation: event.location, eventDate: when.shortDate, gatesOpen: gatesOpenLabel(event.pass_gates_open, event.start_date), credits: event.pass_credits }
   const cancelled = ticket.status === 'cancelled' || event.phase === 'cancelled'
   const ended = event.phase === 'ended'
 

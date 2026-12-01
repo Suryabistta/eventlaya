@@ -42,7 +42,8 @@ def public_event_data(event, data):
     """Attendee-facing event payload: hides capacity and counts when the organizer turned "spots left" off."""
     data['is_full'] = event.is_full
     data['spots_hidden'] = not event.show_spots_left
-    # Gate times are for the organizer and gate staff only
+    # Scanning rules are for the organizer and gate staff only; attendees get the organizer's own gates-open time
+    # (if set) as `pass_gates_open`, shown on their pass
     data.pop('gates_open_at', None)
     data.pop('scanning_opens_at', None)
     if not event.show_spots_left:
@@ -191,17 +192,12 @@ class PublicEventDetailView(APIView):
         data['ticket_types'] = public_ticket_types(event)
         public_event_data(event, data)
         data['has_promo_codes'] = event.promo_codes.filter(is_active=True).exists()
-        org = event.organizer
         # Custom brand name/logo only once the platform has approved the organizer's white-label request
-        from apps.platform.models import WhiteLabelRequest
-        approved = WhiteLabelRequest.approved_for(org) is not None
-        branding = getattr(org, 'tenant_branding', None) if approved and hasattr(org, 'tenant_branding') else None
-        data['organizer_info'] = {
-            'name': (branding.brand_name if branding and branding.brand_name else None) or org.organization_name or org.get_full_name() or org.username,
-            # White-label logo when approved, else the logo the organizer uploaded in their profile
-            'logo': (branding.brand_logo if branding and branding.brand_logo else None) or (org.avatar.url if org.avatar else None),
-            'verified': org.is_verified,
-        }
+        from .pass_credits import organizer_credit, pass_credits, pass_gates_open
+        data['organizer_info'] = organizer_credit(event.organizer)
+        data['pass_credits'] = pass_credits(event)
+        # Passes show the gates-open time when the organizer set one (gates_open_at itself stays off public payloads)
+        data['pass_gates_open'] = pass_gates_open(event)
         from .sub_events import parent_card, sub_event_cards
         data['sub_events'] = sub_event_cards(event)
         data['parent'] = parent_card(event)
@@ -1303,6 +1299,7 @@ class PublicPassView(APIView):
             scope_events(EventTicket.objects.select_related('event', 'order', 'ticket_type'), request, 'event__organizer'),
             qr_token=token,
         )
+        from .pass_credits import pass_credits, pass_gates_open
         from .sub_events import display_title
         e = ticket.event
         return Response({
@@ -1311,6 +1308,8 @@ class PublicPassView(APIView):
                 'id': str(e.id), 'title': display_title(e), 'slug': e.slug, 'location': e.location,
                 'start_date': e.start_date, 'start_time': e.start_time, 'end_date': e.end_date, 'end_time': e.end_time,
                 'banner': request.build_absolute_uri(e.banner.url) if e.banner else None, 'phase': e.phase(),
+                'pass_credits': pass_credits(e),
+                'pass_gates_open': pass_gates_open(e),
             },
         })
 

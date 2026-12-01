@@ -114,6 +114,48 @@ class EventSerializer(serializers.ModelSerializer):
         return True
 
     scanning_opens_at = serializers.DateTimeField(read_only=True)
+    # What passes show at the bottom right now (module pass_credits): [{kind, label, name, logo}]
+    pass_credits = serializers.SerializerMethodField()
+    # What blank pass-credit fields fall back to, for the organizer's settings (None for anyone else)
+    pass_credit_defaults = serializers.SerializerMethodField()
+
+    pass_gates_open = serializers.SerializerMethodField()
+
+    def get_pass_gates_open(self, obj):
+        from .pass_credits import pass_gates_open
+        value = pass_gates_open(obj)
+        return value.isoformat() if value else None
+
+    def get_pass_credits(self, obj):
+        from .pass_credits import pass_credits
+        return pass_credits(obj)
+
+    def get_pass_credit_defaults(self, obj):
+        from .pass_credits import credit_defaults
+        user = getattr(self.context.get('request'), 'user', None)
+        if not getattr(user, 'is_authenticated', False) or (user.id != obj.organizer_id and not user.is_superadmin):
+            return None
+        return credit_defaults(obj)
+
+    def _pass_credit_attrs(self, attrs):
+        """Module pass_credits off for the event's organizer: every pass-credit field keeps its saved value.
+        Logos must be site paths or https links."""
+        from apps.platform.catalog import safe_url
+        from .pass_credits import FIELDS, credits_allowed
+        sent = [f for f in FIELDS if f in attrs]
+        if not sent:
+            return attrs
+        owner = self.instance.organizer if self.instance else getattr(self.context.get('request'), 'user', None)
+        if owner is None or not credits_allowed(owner):
+            for f in sent:
+                attrs.pop(f)
+            return attrs
+        for f in sent:
+            if f.endswith('_logo'):
+                attrs[f] = safe_url(attrs[f], 'Logo')
+            elif isinstance(attrs[f], str):
+                attrs[f] = attrs[f].strip()
+        return attrs
 
     def get_applications_closed_reason(self, obj):
         return obj.applications_closed_reason() if obj.applications_enabled else None
@@ -129,8 +171,11 @@ class EventSerializer(serializers.ModelSerializer):
             'registered_count', 'checked_in_count', 'created_at', 'updated_at',
             'tagline', 'category', 'category_name', 'event_kind', 'is_featured', 'phase', 'registration_open', 'registration_closed_reason', 'applications_closed_reason', 'hidden_by_admin', 'hidden_reason',
             'max_tickets_per_order', 'show_spots_left',
-            'managed_by', 'managed_by_logo', 'show_managed_by', 'hide_organizer', 'managed_by_label', 'ticket_layout', 'show_seat_number', 'registration_mode', 'cta_label', 'external_register_enabled', 'external_register_url',
-            'gates_open_at', 'scanning_opens_at',
+            'managed_by', 'managed_by_logo', 'show_managed_by', 'hide_organizer', 'managed_by_label',
+            'pass_show_organizer', 'pass_organizer_style', 'pass_organizer_label', 'pass_organizer_name', 'pass_organizer_logo',
+            'pass_show_managed_by', 'pass_managed_by_style', 'pass_managed_by_label', 'pass_managed_by_name', 'pass_managed_by_logo',
+            'pass_credits', 'pass_credit_defaults', 'ticket_layout', 'show_seat_number', 'registration_mode', 'cta_label', 'external_register_enabled', 'external_register_url',
+            'gates_open_at', 'scanning_opens_at', 'show_gates_open', 'pass_gates_open',
             'tickets_enabled', 'date_tba', 'applications_enabled', 'application_form', 'applications_close', 'application_cta', 'registration_opens',
             'phone_required', 'arrival_alerts', 'reminders_enabled', 'reminders_sms', 'bib_numbers', 'bib_start',
             'parent', 'parent_title',
@@ -254,6 +299,7 @@ class EventSerializer(serializers.ModelSerializer):
         return self._apply_banner(super().update(instance, validated_data), path)
 
     def validate(self, attrs):
+        attrs = self._pass_credit_attrs(attrs)
         ext_on = attrs.get('external_register_enabled', self.instance.external_register_enabled if self.instance else False)
         ext_url = attrs.get('external_register_url', self.instance.external_register_url if self.instance else '')
         if ext_on and not ext_url:

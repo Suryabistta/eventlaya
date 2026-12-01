@@ -20,6 +20,7 @@ import { api, type Event, type Ticket } from '@/services/api'
 import { eventPhase, startsInText } from '@/lib/phase'
 import { useAuth } from '@/lib/auth'
 import { useCurrentEvent } from '@/lib/event-context'
+import { eventWhen, gatesOpenLabel } from '@/lib/event-page'
 import { TicketPassModal } from '@/components/TicketPassModal'
 import { RegistrationQrModal } from '@/components/RegistrationQrModal'
 import { ApplicationsSummary, PageChecklist } from '@/components/EventNextSteps'
@@ -381,6 +382,9 @@ export const DashboardPage: React.FC = () => {
           ticket={selectedTicket}
           eventTitle={currentEvent.title}
           eventLocation={currentEvent.location}
+          eventDate={eventWhen(currentEvent).shortDate}
+          gatesOpen={gatesOpenLabel(currentEvent.pass_gates_open, currentEvent.start_date)}
+          credits={currentEvent.pass_credits}
           onClose={() => setSelectedTicket(null)}
         />
       )}

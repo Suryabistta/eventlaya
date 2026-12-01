@@ -31,6 +31,7 @@ export type ModuleSlug =
   | 'stage_schedule'
   | 'organizer_alerts'
   | 'temp_staff'
+  | 'pass_credits'
   | 'sms'
 
 interface ModulesResponse {

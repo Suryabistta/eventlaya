@@ -1,4 +1,6 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import '../models/pass_credit.dart';
 import 'modern_qr.dart';
 import 'logo.dart';
 import 'sheets.dart';
@@ -9,7 +11,10 @@ class PassField {
   final String label;
   final String value;
   final bool mono;
-  const PassField(this.label, this.value, {this.mono = false});
+
+  /// Takes a whole row (Date, Gates open) instead of sharing it with the next field.
+  final bool wide;
+  const PassField(this.label, this.value, {this.mono = false, this.wide = false});
 }
 
 /// The Eventlaya signature object: a white ticket with a dashed perforation,
@@ -24,6 +29,9 @@ class TicketPass extends StatelessWidget {
   final Tone statusTone;
   final List<PassField> fields;
 
+  /// Organised by / Managed by at the bottom of the ticket body (module pass_credits).
+  final List<PassCredit> credits;
+
   const TicketPass({
     super.key,
     required this.eventTitle,
@@ -34,6 +42,7 @@ class TicketPass extends StatelessWidget {
     this.statusLabel,
     this.statusTone = Tone.neutral,
     this.fields = const [],
+    this.credits = const [],
     this.notchColor = AppColors.background,
     this.landscape = false,
   });
@@ -80,6 +89,10 @@ class TicketPass extends StatelessWidget {
             if (fields.isNotEmpty) ...[
               const SizedBox(height: 14),
               _FieldGrid(fields: fields),
+            ],
+            if (credits.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              _Credits(credits: credits),
             ],
           ],
         ),
@@ -246,23 +259,97 @@ class _FieldGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Two fields per row; a wide field (Date, Gates open) takes a row of its own
     final rows = <Widget>[];
-    for (var i = 0; i < fields.length; i += 2) {
+    var i = 0;
+    while (i < fields.length) {
       final a = fields[i];
-      final b = i + 1 < fields.length ? fields[i + 1] : null;
+      final next = i + 1 < fields.length ? fields[i + 1] : null;
+      final b = a.wide || next == null || next.wide ? null : next;
       if (rows.isNotEmpty) rows.add(const SizedBox(height: 12));
-      rows.add(Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(child: _Field(label: a.label, value: a.value, mono: a.mono)),
-          const SizedBox(width: 12),
-          Expanded(
-            child: b == null ? const SizedBox() : _Field(label: b.label, value: b.value, mono: b.mono),
-          ),
-        ],
-      ));
+      rows.add(a.wide
+          ? Align(alignment: Alignment.centerLeft, child: _Field(label: a.label, value: a.value, mono: a.mono))
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: _Field(label: a.label, value: a.value, mono: a.mono)),
+                const SizedBox(width: 12),
+                Expanded(child: b == null ? const SizedBox() : _Field(label: b.label, value: b.value, mono: b.mono)),
+              ],
+            ));
+      i += b == null ? 1 : 2;
     }
     return Column(children: rows);
+  }
+}
+
+/// Organised by / Managed by under a thin rule: small label, then the logo (or the name).
+class _Credits extends StatelessWidget {
+  final List<PassCredit> credits;
+  const _Credits({required this.credits});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(height: 1, color: AppColors.separator),
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var i = 0; i < credits.length; i++) ...[
+              if (i > 0) const SizedBox(width: 12),
+              Expanded(child: _CreditMark(credit: credits[i])),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _CreditMark extends StatelessWidget {
+  final PassCredit credit;
+  const _CreditMark({required this.credit});
+
+  @override
+  Widget build(BuildContext context) {
+    final name = Text(credit.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppType.body(14, weight: FontWeight.w600));
+    final logo = credit.logoUrl;
+    return Semantics(
+      label: '${credit.label} ${credit.name}',
+      excludeSemantics: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(credit.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppType.body(11, color: AppColors.textTertiary)),
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 28,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: logo == null
+                  ? name
+                  : ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 120),
+                      child: CachedNetworkImage(
+                        imageUrl: logo,
+                        height: 28,
+                        fit: BoxFit.contain,
+                        alignment: Alignment.centerLeft,
+                        placeholder: (_, __) => const SizedBox(height: 28),
+                        // No signal at the gate and not cached yet: the name still shows who it is
+                        errorWidget: (_, __, ___) => name,
+                      ),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 

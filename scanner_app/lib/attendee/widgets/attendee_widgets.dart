@@ -6,7 +6,7 @@ import '../../core/bs_date.dart';
 import '../../models/event_model.dart';
 import '../../screens/common/event_phase.dart';
 import '../../screens/common/format.dart';
-import '../../screens/common/passes.dart' show ticketTypeFields;
+import '../../screens/common/passes.dart' show passGatesOpenLabel, ticketTypeFields;
 import '../../ui/ui.dart';
 import '../data/attendee_api.dart';
 import '../models/public_event.dart';
@@ -502,6 +502,8 @@ class LiveEventTile extends StatelessWidget {
 /// The signature ticket pass for a saved pass.
 TicketPass passWidget(StoredPass p, {Color notchColor = AppColors.background}) {
   final phase = p.phase;
+  final event = p.event;
+  final gates = passGatesOpenLabel(event);
   final (label, tone) = p.status == 'valid'
       ? switch (phase) {
           EventPhase.live => ('Live now', Tone.success),
@@ -520,12 +522,15 @@ TicketPass passWidget(StoredPass p, {Color notchColor = AppColors.background}) {
     statusTone: tone,
     notchColor: notchColor,
     landscape: p.isLandscape,
+    credits: p.passCredits,
     fields: [
       if (p.bibNumber.isNotEmpty && p.bibNumber != 'null') PassField('Bib', p.bibNumber),
       if (p.seatNumber.isNotEmpty) PassField('Seat', p.seatNumber),
       ...ticketTypeFields(p.ticketType),
       if (p.attendeeEmail.isNotEmpty) PassField('Email', p.attendeeEmail),
-      if (p.event.startsAt != null) PassField('Date', Fmt.date(p.startDate)),
+      // Date, then Gates open, each on its own row (as on the web pass)
+      if (event.startsAt != null) PassField('Date', Fmt.date(p.startDate), wide: gates != null),
+      if (gates != null) PassField('Gates open', gates, wide: true),
     ],
   );
 }

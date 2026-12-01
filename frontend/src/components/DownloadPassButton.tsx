@@ -2,15 +2,23 @@ import React, { useRef, useState } from 'react'
 import { passPaymentLine } from '@/lib/payments'
 import { ModernQrCanvas } from './ModernQr'
 import { Download } from 'lucide-react'
-import type { Ticket } from '@/services/api'
+import type { PassCredit, Ticket } from '@/services/api'
 import { Button } from '@/components/ui'
+import { mediaUrl } from '@/lib/account'
 
 interface PassMeta {
   ticket: Ticket
   eventTitle?: string
   eventLocation?: string
   eventDate?: string
+  /** When the gates open, under the date */
+  gatesOpen?: string
+  /** Organised by / Managed by under the venue (module pass_credits) */
+  credits?: PassCredit[]
 }
+
+/** A credit with its logo ready to draw (null: draw the name instead). */
+type DrawnCredit = PassCredit & { img: HTMLImageElement | null }
 
 interface Props extends PassMeta {
   /** Button text, default "Download pass" */
@@ -22,7 +30,9 @@ interface Props extends PassMeta {
 
 // Pass image: white ticket body on the left, brand stub with the QR on the right (matches TicketPass).
 const W = 1200
-const H = 600
+const LAND_H = 600
+const LAND_CREDITS_H = 104 // extra height of the landscape image when it shows credits
+const LAND_ROW_H = 80 // and per extra field (Gates open)
 const STUB = 400
 const BRAND = '#C2215A'
 const INK = '#1C1724'
@@ -64,13 +74,67 @@ function toPng(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not create the image'))), 'image/png'))
 }
 
+/** Loads an image for the canvas; null when it can't be used (missing, or another site without CORS). */
+function loadImage(src: string | null): Promise<HTMLImageElement | null> {
+  if (!src) return Promise.resolve(null)
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.crossOrigin = 'anonymous' // keeps the canvas exportable; a logo that refuses this falls back to its name
+    img.onload = () => resolve(img.naturalWidth > 0 ? img : null)
+    img.onerror = () => resolve(null)
+    img.src = src
+  })
+}
+
+const loadCredits = (credits: PassCredit[] = []): Promise<DrawnCredit[]> =>
+  Promise.all(credits.map(async (c) => ({ ...c, img: await loadImage(mediaUrl(c.logo)) })))
+
+/**
+ * Credits side by side (one column each): small label, then the logo (or the name). Returns the y under them.
+ * `top` is the label's baseline.
+ */
+function drawCredits(
+  ctx: CanvasRenderingContext2D,
+  credits: DrawnCredit[],
+  x0: number,
+  top: number,
+  width: number,
+  s: { label: number; logo: number; name: number; gap: number },
+) {
+  const colGap = 40
+  const colW = credits.length > 1 ? (width - colGap * (credits.length - 1)) / credits.length : width
+  const markTop = top + s.gap
+  credits.forEach((c, i) => {
+    const x = x0 + i * (colW + colGap)
+    ctx.fillStyle = MUTED
+    ctx.font = `400 ${s.label}px ${FONT}`
+    drawWrapped(ctx, c.label, x, top, colW, s.label, 1)
+    if (c.img) {
+      const ratio = c.img.naturalWidth / c.img.naturalHeight
+      let h = s.logo
+      let w = h * ratio
+      if (w > colW) {
+        w = colW
+        h = w / ratio
+      }
+      ctx.imageSmoothingEnabled = true
+      ctx.drawImage(c.img, x, markTop + (s.logo - h) / 2, w, h)
+    } else {
+      ctx.fillStyle = INK
+      ctx.font = `600 ${s.name}px ${FONT}`
+      drawWrapped(ctx, c.name, x, markTop + s.logo / 2 + s.name / 3, colW, s.name, 1)
+    }
+  })
+  return markTop + s.logo
+}
+
 async function renderPass(qr: HTMLCanvasElement, p: PassMeta): Promise<Blob> {
-  await document.fonts?.ready
-  return p.ticket.pass_layout === 'landscape' ? renderLandscape(qr, p) : renderVertical(qr, p)
+  const [, credits] = await Promise.all([document.fonts?.ready, loadCredits(p.credits)])
+  return p.ticket.pass_layout === 'landscape' ? renderLandscape(qr, p, credits) : renderVertical(qr, p, credits)
 }
 
 /** Phone-shaped pass (1080 × 1920): body on top, tear line, QR stub below. Fits a lock screen or a story. */
-async function renderVertical(qr: HTMLCanvasElement, p: PassMeta): Promise<Blob> {
+async function renderVertical(qr: HTMLCanvasElement, p: PassMeta, credits: DrawnCredit[]): Promise<Blob> {
   const VW = 1080
   const VH = 1920
   const M = 60 // outer margin
@@ -138,17 +202,28 @@ async function renderVertical(qr: HTMLCanvasElement, p: PassMeta): Promise<Blob>
   }
   if (t.seat_number) y = field('Seat', t.seat_number, y + 16, true) + 10
   if (p.eventDate) y = field('Date', p.eventDate, y + 16) + 10
+  if (p.gatesOpen) y = field('Gates open', p.gatesOpen, y + 16) + 10
   if (p.eventLocation) y = field('Venue', p.eventLocation, y + 16) + 10
-  if (y < SPLIT - 160) field('Ticket', t.ticket_number, y + 16, false, true)
+  // Bottom of the body, from the tear line up: the credits (if any), then the payment line above them
+  const CR = { label: 26, logo: 56, name: 32, gap: 16 }
+  const creditsLabel = SPLIT - 50 - CR.logo - CR.gap
+  const creditsRule = creditsLabel - CR.label - 22
+  const payTop = (credits.length ? creditsRule - 24 : SPLIT - 50) - 70
+  if (y < payTop - 72) field('Ticket', t.ticket_number, y + 16, false, true)
 
   const line = passPaymentLine(t)
   if (line) {
     const text = line.text + (t.promo_code ? ` · code ${t.promo_code}` : '')
     ctx.font = `600 30px ${FONT}`
     ctx.fillStyle = line.paid ? '#ECFDF5' : '#FFF7E6'
-    roundRect(ctx, left, SPLIT - 120, Math.min(width, ctx.measureText(text).width + 48), 70, 16)
+    roundRect(ctx, left, payTop, Math.min(width, ctx.measureText(text).width + 48), 70, 16)
     ctx.fillStyle = line.paid ? '#065F46' : '#7A4E00'
-    ctx.fillText(text, left + 24, SPLIT - 74)
+    ctx.fillText(text, left + 24, payTop + 46)
+  }
+  if (credits.length) {
+    ctx.fillStyle = '#EEEAF2'
+    ctx.fillRect(left, creditsRule, width, 2)
+    drawCredits(ctx, credits, left, creditsLabel, width, CR)
   }
 
   const tile = 560
@@ -170,7 +245,8 @@ async function renderVertical(qr: HTMLCanvasElement, p: PassMeta): Promise<Blob>
   return toPng(canvas)
 }
 
-async function renderLandscape(qr: HTMLCanvasElement, p: PassMeta): Promise<Blob> {
+async function renderLandscape(qr: HTMLCanvasElement, p: PassMeta, credits: DrawnCredit[]): Promise<Blob> {
+  const H = LAND_H + (credits.length ? LAND_CREDITS_H : 0) + (p.gatesOpen ? LAND_ROW_H : 0)
   const canvas = document.createElement('canvas')
   canvas.width = W
   canvas.height = H
@@ -232,21 +308,32 @@ async function renderLandscape(qr: HTMLCanvasElement, p: PassMeta): Promise<Blob
     return drawWrapped(ctx, value, x, top + 32, w, 30, 1)
   }
   if (p.eventDate) y = field('Date', p.eventDate, left, y + 12, width) + 6
+  if (p.gatesOpen) y = field('Gates open', p.gatesOpen, left, y + 12, width) + 6
   if (p.eventLocation) y = field('Venue', p.eventLocation, left, y + 12, width) + 6
   if (t.seat_number) {
     field('Ticket', t.ticket_number, left, y + 12, width / 2 - 12)
     field('Seat', t.seat_number, left + width / 2, y + 12, width / 2)
   } else field('Ticket', t.ticket_number, left, y + 12, width)
 
+  // Bottom of the body: the credits (if any), with the payment line above them
+  const CR = { label: 18, logo: 40, name: 22, gap: 12 }
+  const creditsLabel = H - 24 - 36 - CR.logo - CR.gap
+  const creditsRule = creditsLabel - CR.label - 16
+  const payTop = (credits.length ? creditsRule - 16 : H - 24 - 40) - 52
   const line = passPaymentLine(t)
   if (line) {
     const due = !line.paid
     const text = line.text + (t.promo_code ? ` · code ${t.promo_code}` : '')
     ctx.font = `600 22px ${FONT}`
     ctx.fillStyle = due ? '#FFF7E6' : '#ECFDF5'
-    roundRect(ctx, left, H - 24 - 40 - 52, Math.min(width, ctx.measureText(text).width + 36), 52, 12)
+    roundRect(ctx, left, payTop, Math.min(width, ctx.measureText(text).width + 36), 52, 12)
     ctx.fillStyle = due ? '#7A4E00' : '#065F46'
-    ctx.fillText(text, left + 18, H - 24 - 40 - 18)
+    ctx.fillText(text, left + 18, payTop + 34)
+  }
+  if (credits.length) {
+    ctx.fillStyle = '#EEEAF2'
+    ctx.fillRect(left, creditsRule, width, 2)
+    drawCredits(ctx, credits, left, creditsLabel, width, CR)
   }
 
   // QR on a white tile
@@ -261,6 +348,9 @@ async function renderLandscape(qr: HTMLCanvasElement, p: PassMeta): Promise<Blob
   ctx.font = `500 22px ${FONT}`
   ctx.textAlign = 'center'
   ctx.fillText('Show this at the gate', W - 24 - STUB / 2, ty + tile + 48)
+  ctx.font = `500 20px ui-monospace, "JetBrains Mono", monospace`
+  ctx.fillStyle = 'rgba(255,255,255,0.8)'
+  ctx.fillText(t.ticket_number, W - 24 - STUB / 2, ty + tile + 84)
   ctx.font = `600 18px ${FONT}`
   ctx.fillStyle = 'rgba(255,255,255,0.75)'
   ctx.fillText('eventlaya.com', W - 24 - STUB / 2, H - 60)

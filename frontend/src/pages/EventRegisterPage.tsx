@@ -44,6 +44,7 @@ import {
   spotsInfo,
   storePasses,
   type PublicEvent,
+  gatesOpenLabel,
 } from '@/lib/event-page'
 import { availabilityText, fmtShortDate, money, priceText, ticketsApi, type PromoCheck, type PromoTicketType, type PublicTicketType } from '@/lib/tickets'
 import { cn } from '@/lib/utils'
@@ -1491,7 +1492,7 @@ const PassStep: React.FC<{
   const { tickets, existing } = issued
   const first = tickets[0]
   const many = tickets.length > 1
-  const meta = { eventTitle: event.title, eventLocation: event.location, eventDate: dateLabel }
+  const meta = { eventTitle: event.title, eventLocation: event.location, eventDate: dateLabel, gatesOpen: gatesOpenLabel(event.pass_gates_open, event.start_date), credits: event.pass_credits }
   const orderRef = issued.orderReference ?? (new Set(tickets.map((t) => t.order_reference)).size === 1 ? first.order_reference : null)
 
   const share = async () => {

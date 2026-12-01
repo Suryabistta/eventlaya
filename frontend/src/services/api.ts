@@ -7,6 +7,17 @@ const API_BASE = '/api'
 
 export type EventKind = 'ticketing' | 'registration' | 'pageant'
 
+/** One credit at the bottom of a pass: "Organised by BP4 Entertainment", "Managed by eventlaya".
+ * logo is null for the text style (and when there is no logo): the pass shows the name. */
+export interface PassCredit {
+  kind: 'organizer' | 'managed_by'
+  label: string
+  name: string
+  logo: string | null
+}
+
+export type PassCreditStyle = 'logo' | 'text'
+
 export interface Event {
   /** Which Events sub-menu lists it */
   event_kind?: EventKind
@@ -90,6 +101,28 @@ export interface Event {
   hide_organizer?: boolean
   /** Wording before the name ('' = Managed by) */
   managed_by_label?: string
+  /** Organization name of the event's organizer */
+  organizer_name?: string
+  /** Credits at the bottom of passes (module pass_credits): each switched on separately, shown as a logo or text,
+   * with its own wording, name and logo for the pass ('' = the default in pass_credit_defaults) */
+  pass_show_organizer?: boolean
+  pass_organizer_style?: PassCreditStyle
+  pass_organizer_label?: string
+  pass_organizer_name?: string
+  pass_organizer_logo?: string
+  pass_show_managed_by?: boolean
+  pass_managed_by_style?: PassCreditStyle
+  pass_managed_by_label?: string
+  pass_managed_by_name?: string
+  pass_managed_by_logo?: string
+  /** What passes show right now (read-only, from the server) */
+  pass_credits?: PassCredit[]
+  /** Show gates_open_at to attendees on passes and pass emails (off: organizer and staff only) */
+  show_gates_open?: boolean
+  /** The gates-open time passes show: gates_open_at when show_gates_open is on, else null */
+  pass_gates_open?: string | null
+  /** What blank pass-credit fields fall back to (the organizer's own events only) */
+  pass_credit_defaults?: Record<PassCredit['kind'], { label: string; name: string; logo: string | null }> | null
   ticket_layout?: 'vertical' | 'landscape'
   /** Main event id when this is a sub-event (module sub_events) */
   parent?: string | null
