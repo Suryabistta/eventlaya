@@ -194,6 +194,9 @@ EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'False').lower() in ('1', 'true', 'ye
 EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', '10'))
 DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Eventlaya Passes <passes@eventlaya.com>')
 SERVER_EMAIL = DEFAULT_FROM_EMAIL
+# Organizer alerts (new booking, new application) aren't passes: own sender name, same mailbox ('' = built from
+# DEFAULT_FROM_EMAIL's address as "Eventlaya Alerts <…>")
+ALERTS_FROM_EMAIL = os.getenv('ALERTS_FROM_EMAIL', '')
 # Replies to any email go here (apps.core.mail_backend.PacedSMTPBackend adds it when a message sets none)
 EMAIL_REPLY_TO = os.getenv('EMAIL_REPLY_TO', 'support@eventlaya.com')
 # Seconds between emails, to stay under the provider's per-second limit (Resend: a few per second)

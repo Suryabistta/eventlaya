@@ -39,13 +39,23 @@ def _dispatch(fn):
     threading.Thread(target=run, daemon=True, name='organizer-alert').start()
 
 
+def from_address():
+    """'Eventlaya Alerts <passes@eventlaya.com>': alerts come from the platform but aren't passes, so they get their
+    own sender name, from the same mailbox (ALERTS_FROM_EMAIL overrides it)."""
+    from email.utils import formataddr, parseaddr
+    custom = (getattr(settings, 'ALERTS_FROM_EMAIL', '') or '').strip()
+    if custom:
+        return custom
+    return formataddr(('Eventlaya Alerts', parseaddr(settings.DEFAULT_FROM_EMAIL)[1] or 'passes@eventlaya.com'))
+
+
 def _send(event, subject, title, paragraphs, details, button):
     from apps.core.email_layout import eventlaya_brand, send_branded
     from apps.events.sub_events import display_title
     to = event.organizer.email
     name = event.organizer.organization_name or event.organizer.first_name or None
     _dispatch(lambda: send_branded(
-        to, f'{subject} · {display_title(event)}', brand=eventlaya_brand(), title=title, name=name,
+        to, f'{subject} · {display_title(event)}', brand=eventlaya_brand(), from_email=from_address(), title=title, name=name,
         paragraphs=paragraphs, details=[('Event', display_title(event)), *details], button=button,
         after=['You get these emails because organizer alerts are on for your account. Turn them off in Profile → Email alerts.'],
     ))
