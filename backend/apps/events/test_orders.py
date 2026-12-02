@@ -152,15 +152,15 @@ class OrganizerAlertTests(OrderTests):
         self.assertIn('New booking: Asha Rai', alert.subject)
         self.assertIn('General × 2', alert.body)
         self.assertIn(f'/app/events/{self.event.id}/analytics', alert.body)
-        # Alerts aren't passes: their own sender name, same mailbox
-        self.assertEqual(alert.from_email, 'Eventlaya Alerts <passes@eventlaya.com>')
+        # Alerts aren't passes: plain Eventlaya as the sender name, same mailbox
+        self.assertEqual(alert.from_email, 'Eventlaya <passes@eventlaya.com>')
 
     def test_alert_sender_can_be_set_in_settings(self):
         from django.test import override_settings
-        with override_settings(ALERTS_FROM_EMAIL='Eventlaya <alerts@eventlaya.com>'):
+        with override_settings(ALERTS_FROM_EMAIL='Eventlaya Team <alerts@eventlaya.com>'):
             self.register([{'ticket_type_id': str(self.general.id), 'quantity': 1}])
         [alert] = self.alerts()
-        self.assertEqual(alert.from_email, 'Eventlaya <alerts@eventlaya.com>')
+        self.assertEqual(alert.from_email, 'Eventlaya Team <alerts@eventlaya.com>')
 
     def test_off_when_the_superadmin_switches_the_module_off(self):
         from apps.accounts import modules

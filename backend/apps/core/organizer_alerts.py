@@ -40,13 +40,13 @@ def _dispatch(fn):
 
 
 def from_address():
-    """'Eventlaya Alerts <passes@eventlaya.com>': alerts come from the platform but aren't passes, so they get their
-    own sender name, from the same mailbox (ALERTS_FROM_EMAIL overrides it)."""
+    """'Eventlaya <passes@eventlaya.com>': alerts come from the platform but aren't passes, so they go out as plain
+    Eventlaya rather than "Eventlaya Passes", from the same mailbox (ALERTS_FROM_EMAIL overrides it)."""
     from email.utils import formataddr, parseaddr
     custom = (getattr(settings, 'ALERTS_FROM_EMAIL', '') or '').strip()
     if custom:
         return custom
-    return formataddr(('Eventlaya Alerts', parseaddr(settings.DEFAULT_FROM_EMAIL)[1] or 'passes@eventlaya.com'))
+    return formataddr(('Eventlaya', parseaddr(settings.DEFAULT_FROM_EMAIL)[1] or 'passes@eventlaya.com'))
 
 
 def _send(event, subject, title, paragraphs, details, button):
