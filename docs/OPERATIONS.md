@@ -34,7 +34,7 @@ exist (`deploy/enable_websockets.sh`), installs Python deps, migrates, collects 
 crew chats and restarts. Deploy key: `~/.eventlaya-deploy/id_ed25519`.
 It also adds the SEO routes to Nginx (`deploy/enable_seo_routes.sh`: robots.txt, sitemaps, llms.txt, link-preview
 HTML for `/e/`, `/blog`, marketplace pages, prerendered marketing pages), publishes new starter blog posts
-(`seed_blog`) and, after the restart, prerenders the public pages with local headless Chrome (`npm run prerender`,
+(`seed_blog`), adds request timing to the Nginx access log (`deploy/enable_timed_logs.sh`) and, after the restart, prerenders the public pages with local headless Chrome (`npm run prerender`,
 `SKIP_PRERENDER=1` to skip). Details, checks and how to refresh WhatsApp/Facebook previews: `docs/seo.md`.
 
 **Never re-run `deploy/setup_server.sh` on the live server** — it re-renders the Nginx config and would
@@ -46,6 +46,26 @@ open https://eventlaya.com and https://api.eventlaya.com/api/docs/.
 Cron jobs (user `eventlaya`): `check_tenant_domains` every 10 min (`/var/log/eventlaya/domains.log`, set up by
 `deploy/enable_whitelabel.sh`) and `expire_payments` every 2 min (`/var/log/eventlaya/payments.log`, set up by
 `deploy/deploy.sh`). `/etc/logrotate.d/eventlaya` (`deploy/logrotate-eventlaya`) rotates both logs weekly.
+
+### Monitoring & uptime alerts
+
+DigitalOcean uptime check "eventlaya.com homepage" probes `GET https://eventlaya.com/` about three times a minute (one
+per region) and emails "eventlaya down" when one region fails for 1 minute. The homepage goes through Django (for the
+search-engine verification tags); Nginx gives Django 2 s to connect and 5 s to answer, otherwise (or on 502/503/504) it
+serves the static prerendered copy, so a slow or stalled worker no longer fails the check.
+
+The Nginx access log (`/var/log/nginx/access.log`, format `eventlaya_timed`) ends each line with
+`rt=` (total request time), `urt=` (time waiting for Django; `-` if it never got there) and `uct=` (connect time).
+When an alert fires:
+- `grep "DigitalOcean Uptime" /var/log/nginx/access.log` — status `499` = the probe gave up waiting; a missing probe
+  in a minute = it never reached the server (network/Cloudflare, nothing to fix on the droplet).
+- Slow lines: `awk '{for(i=1;i<=NF;i++) if($i ~ /^rt=/){split($i,a,"="); if(a[2]>2) print}}' /var/log/nginx/access.log`.
+- App errors: `journalctl -u eventlaya --since "1 hour ago" | grep -E "ERROR|Exception"`; history: `sar -u`, `sar -r`.
+
+History (2026-12-11): frequent alerts were probes hanging on Django-served `/` (nginx 499) plus probes lost before
+Cloudflare, while the droplet was ~97% idle — fixed with the fallback above. Same day: chat websockets had died ~5 s after
+connecting since launch (redis-py 8's default `socket_timeout` of 5 s equals channels_redis' 5 s blocking pop), fixed by
+`socket_timeout: 15` in `CHANNEL_LAYERS` (`backend/config/settings.py`). Keep that above 5 s if the layer config changes.
 
 ## 3. Local development
 
@@ -117,6 +137,10 @@ deliberately **not** a module — the app stores, Facebook Login and the law nee
 - **Event page** — organizer card under registration, schedule shows 3 items + "See full schedule";
   Explore uses vertical cards, 3 per row on desktop.
 - **Gates & team** — gates, staff onboarding with temporary passwords, gate assignment.
+- **Attendee list** (`AttendeesCard.tsx`, `GET /api/events/<id>/tickets/`) — phone shown under the attendee's email
+  (tap to call), searchable, also in the CSV export and guest panel. Value = `EventTicket.contact_phone` (staff views only):
+  the phone given at registration, else the account's sign-up phone on the buyer's own ticket; guests' tickets
+  (`guest_number` ≥ 1) never show the buyer's number. For a phone on every ticket, add a phone question to the form.
 - **Attendee app (one adaptive app)** — tabs Explore · Tickets · [My Pass] · Vendors · Profile in a
   floating glass navbar; browse without login; email verification links passes to the account;
   profile, password, account deletion; "Keep me signed in".
@@ -189,6 +213,9 @@ Owner to-dos for SEO (Search Console, Bing, Google Business Profile, socials →
 ready-to-paste texts in `docs/seo-offsite-kit.md`, research in `docs/seo-research.md`, audit in `docs/seo-audit.md`.
 Owner's one-time GA settings (history page views + form interactions off, user-provided data off, 14-month retention,
 key events): `docs/analytics.md` §2.
+
+**Owner to-do (monitoring)** — in the DigitalOcean dashboard, make the "eventlaya down" alert rule wait 2–3 minutes
+or need more than one region, so a single lost probe stops sending critical emails (see §2, Monitoring & uptime alerts).
 
 **Known gaps (vendor bookings)**
 - Booking push taps (`booking_request` / `booking_cancelled`) were tested with real FCM pushes on the
