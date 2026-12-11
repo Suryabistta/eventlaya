@@ -76,9 +76,13 @@ COMMON = f'''    {BEGIN} (managed by deploy/enable_seo_routes.sh; edits inside a
 
 PLATFORM = '''    # Prerendered marketing pages (npm run prerender → /srv/eventlaya/frontend/prerender/), eventlaya.com only.
     # The homepage goes through Django (apps/seo): it serves the same prerendered copy plus the Search Console /
-    # Bing verification tags saved in Admin → Analytics. Django down → the static copy.
+    # Bing verification tags saved in Admin → Analytics. Django down or slow (no answer in 5 s) → the static copy,
+    # so a stalled worker never makes the homepage (and the uptime check) time out.
     location = / {
 {DJANGO}
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 5s;
+        proxy_next_upstream off;
         proxy_intercept_errors on;
         error_page 502 503 504 = @eventlaya_home;
     }

@@ -40,6 +40,8 @@ bash /tmp/eventlaya-deploy/enable_websockets.sh
 # SEO: robots.txt, sitemaps, llms.txt, link-preview HTML for /e/, /blog, marketplace pages and the prerendered
 # marketing pages (no-op once in place; docs/seo.md).
 bash /tmp/eventlaya-deploy/enable_seo_routes.sh
+# Request timing in the Nginx access log (request_time / upstream_response_time); no-op once in place.
+bash /tmp/eventlaya-deploy/enable_timed_logs.sh
 # Keep the systemd unit in step with the repo (ASGI/uvicorn workers).
 if ! cmp -s /tmp/eventlaya-deploy/eventlaya.service /etc/systemd/system/eventlaya.service; then
   install -m 644 /tmp/eventlaya-deploy/eventlaya.service /etc/systemd/system/eventlaya.service

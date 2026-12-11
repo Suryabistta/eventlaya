@@ -87,7 +87,13 @@ if os.environ.get('REDIS_URL'):
     CHANNEL_LAYERS = {
         'default': {
             'BACKEND': 'channels_redis.core.RedisChannelLayer',
-            'CONFIG': {'hosts': [os.environ['REDIS_URL']], 'capacity': 200, 'expiry': 30},
+            # socket_timeout must exceed channels_redis' 5 s blocking pop (BZPOPMIN). redis-py 8 defaults it to
+            # 5 s, which made every chat socket die ~5 s after connecting and reconnect in a loop.
+            'CONFIG': {
+                'hosts': [{'address': os.environ['REDIS_URL'], 'socket_timeout': 15}],
+                'capacity': 200,
+                'expiry': 30,
+            },
         },
     }
 else:
