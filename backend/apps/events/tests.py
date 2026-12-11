@@ -428,3 +428,31 @@ class EventTaskScopingTests(APITestCase):
         self.client.force_authenticate(self.org_a)
         res = self.client.get(f'/api/events/{self.event_a.id}/analytics/')
         self.assertEqual(res.data['task_stats']['total'], 1)
+
+
+class AttendeeContactPhoneTests(APITestCase):
+    """Organizer guest list: phone from the registration, else the buyer's account phone (never on a guest's ticket)."""
+
+    def setUp(self):
+        self.organizer = User.objects.create_user(username='org', email='org@x.com', password='password123',
+                                                  role=User.Role.ORGANIZER)
+        self.buyer = User.objects.create_user(username='buyer', email='buyer@x.com', password='password123',
+                                              phone='9800000001')
+        self.event = Event.objects.create(organizer=self.organizer, title='Show', slug='show', location='Itahari',
+                                          start_date=date.today() + timedelta(days=3), status=Event.Status.PUBLISHED)
+        self.own = EventTicket.generate_ticket(self.event, 'Buyer', 'buyer@x.com', user=self.buyer)
+        self.guest = EventTicket.generate_ticket(self.event, 'Friend', 'friend@x.com', user=self.buyer, guest_number=1)
+        self.given = EventTicket.generate_ticket(self.event, 'Walk-in', 'w@x.com', phone='9811111111')
+        self.client.force_authenticate(user=self.organizer)
+
+    def phones(self, **params):
+        res = self.client.get(f'/api/events/{self.event.id}/tickets/', params)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        return {t['attendee_name']: t['contact_phone'] for t in res.data}
+
+    def test_falls_back_to_account_phone_on_own_ticket_only(self):
+        self.assertEqual(self.phones(), {'Buyer': '9800000001', 'Friend': '', 'Walk-in': '9811111111'})
+
+    def test_search_matches_phone(self):
+        self.assertEqual(self.phones(search='98000'), {'Buyer': '9800000001'})
+        self.assertEqual(self.phones(search='981111'), {'Walk-in': '9811111111'})

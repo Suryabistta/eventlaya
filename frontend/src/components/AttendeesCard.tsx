@@ -95,7 +95,7 @@ export const AttendeesCard: React.FC<{
     return tickets.filter(
       (t) =>
         (status === 'all' || t.status === status) &&
-        (!q || t.attendee_name.toLowerCase().includes(q) || t.attendee_email.toLowerCase().includes(q) || t.ticket_number.toLowerCase().includes(q)),
+        (!q || t.attendee_name.toLowerCase().includes(q) || t.attendee_email.toLowerCase().includes(q) || (t.contact_phone || t.attendee_phone || '').includes(q) || t.ticket_number.toLowerCase().includes(q)),
     )
   }, [tickets, search, status])
   const shown = limit ? filtered.slice(0, limit) : filtered
@@ -175,7 +175,7 @@ export const AttendeesCard: React.FC<{
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder={formOnly ? 'Name, email or registration no.' : 'Name, email or ticket'}
+              placeholder={formOnly ? 'Name, email, phone or registration no.' : 'Name, email, phone or ticket'}
               className="h-9 w-full rounded-[10px] border border-ink-200 bg-ink-50 pl-9 pr-3 text-sm placeholder:text-ink-400 focus:border-brand-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20"
             />
           </label>
@@ -243,8 +243,12 @@ export const AttendeesCard: React.FC<{
                           <p className="truncate text-xs text-ink-500">
                             {t.guest_number ? <span className="font-medium text-ink-700">Guest of </span> : null}
                             {t.attendee_email}
-                            {t.attendee_phone && ` · ${t.attendee_phone}`}
                           </p>
+                          {(t.contact_phone || t.attendee_phone) && (
+                            <a href={`tel:${t.contact_phone || t.attendee_phone}`} className="block truncate text-xs text-ink-500 hover:text-brand-700">
+                              {t.contact_phone || t.attendee_phone}
+                            </a>
+                          )}
                           {guestsOn && ((t as GuestTicket).guest_tags?.length || (t as GuestTicket).host_note) ? (
                             <p className="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-ink-600">
                               {(t as GuestTicket).guest_tags?.map((g) => (

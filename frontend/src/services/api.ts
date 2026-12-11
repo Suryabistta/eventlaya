@@ -185,6 +185,8 @@ export interface Ticket {
   attendee_name: string
   attendee_email: string
   attendee_phone?: string
+  /** Staff views: attendee_phone, else the buyer's account phone on their own ticket. */
+  contact_phone?: string
   status: 'valid' | 'checked_in' | 'checked_out' | 'cancelled' | 'reserved'
   is_attended: boolean
   first_check_in?: string

@@ -437,6 +437,16 @@ class EventTicket(models.Model):
     def __str__(self):
         return f"{self.ticket_number} - {self.attendee_name}"
 
+    @property
+    def contact_phone(self):
+        """Phone to reach the attendee: the one given at registration; else, on the buyer's own ticket (not a
+        guest's), the account's sign-up phone. Guests' tickets never show the buyer's number."""
+        if self.attendee_phone:
+            return self.attendee_phone
+        if self.user_id and not self.guest_number:
+            return self.user.phone or ''
+        return ''
+
     @classmethod
     def generate_ticket(cls, event, name, email, phone='', **extra):
         """Helper to create a ticket with unique serial code and secure token"""

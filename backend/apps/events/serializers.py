@@ -27,6 +27,7 @@ class EventTicketSerializer(serializers.ModelSerializer):
         if self.context.get('staff'):
             data['guest_tags'] = obj.guest_tags
             data['host_note'] = obj.host_note
+            data['contact_phone'] = obj.contact_phone
         return data
 
     def get_seat_number(self, obj):

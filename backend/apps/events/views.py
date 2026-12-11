@@ -699,13 +699,15 @@ class EventTicketListView(APIView):
         event = get_object_or_404(Event, id=event_id)
         if not can_operate_event(request.user, event):
             return Response(NO_ACCESS, status=status.HTTP_403_FORBIDDEN)
-        tickets = EventTicket.objects.filter(event=event)
-        
+        tickets = EventTicket.objects.filter(event=event).select_related('user', 'order', 'promo_code', 'ticket_type')
+
         search = request.query_params.get('search', '').strip()
         if search:
             tickets = tickets.filter(
                 models.Q(attendee_name__icontains=search) |
                 models.Q(attendee_email__icontains=search) |
+                models.Q(attendee_phone__icontains=search) |
+                models.Q(guest_number=0, user__phone__icontains=search) |
                 models.Q(ticket_number__icontains=search)
             )
 
@@ -984,7 +986,7 @@ class ExportAttendeesCSVView(APIView):
         event = get_object_or_404(Event, id=event_id)
         if not can_manage_event(request.user, event):
             return Response({'error': 'Only the event organizer can see this.'}, status=status.HTTP_403_FORBIDDEN)
-        tickets = EventTicket.objects.filter(event=event).select_related('promo_code', 'order').order_by('created_at')
+        tickets = EventTicket.objects.filter(event=event).select_related('promo_code', 'order', 'user').order_by('created_at')
 
         response = HttpResponse(content_type='text/csv')
         response['Content-Disposition'] = f'attachment; filename="eventlaya_attendees_{event.slug}.csv"'
@@ -1003,7 +1005,7 @@ class ExportAttendeesCSVView(APIView):
                 t.bib_number or '',
                 t.attendee_name,
                 t.attendee_email,
-                t.attendee_phone,
+                t.contact_phone,
                 t.ticket_type_name,
                 t.price,
                 t.promo_code.code if t.promo_code_id else '',
@@ -1033,7 +1035,7 @@ class ExportAttendeesCSVView(APIView):
                     v = v.get('value', '')
                 return ', '.join(map(str, v)) if isinstance(v, list) else ('' if v is None else str(v))
             writer.writerow([
-                t.ticket_number, t.bib_number or '', t.attendee_name, t.attendee_email, t.attendee_phone,
+                t.ticket_number, t.bib_number or '', t.attendee_name, t.attendee_email, t.contact_phone,
                 'cancelled' if t.status == 'cancelled' else 'registered',
                 t.created_at.strftime('%Y-%m-%d %H:%M:%S'),
                 *[text(answers.get(f.id)) for f in fields],

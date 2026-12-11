@@ -38,7 +38,7 @@ export const GuestEditModal: React.FC<{ eventId: string; ticket: GuestTicket; on
       open
       onClose={onClose}
       title={ticket.attendee_name}
-      description={`${ticket.attendee_email}${ticket.attendee_phone ? ` · ${ticket.attendee_phone}` : ''}`}
+      description={`${ticket.attendee_email}${ticket.contact_phone || ticket.attendee_phone ? ` · ${ticket.contact_phone || ticket.attendee_phone}` : ''}`}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
