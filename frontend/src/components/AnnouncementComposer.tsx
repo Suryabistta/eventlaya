@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BookmarkPlus, Mail, MessageSquareText, Send } from 'lucide-react'
+import { BookmarkPlus, CalendarDays, Mail, MessageSquareText, Send } from 'lucide-react'
 import { Button, Input, Modal, Select, Textarea, useToast } from '@/components/ui'
 import { announcementsApi, FILL_INS, isUnicode, type Announcement, type AnnouncementQuote, type AnnouncementTo } from '@/lib/announcements'
 import { useCurrentEvent } from '@/lib/event-context'
@@ -153,6 +153,16 @@ export const AnnouncementComposer: React.FC<ComposerProps> = ({
       }
     >
       <div className="space-y-4">
+        {/* Which event this goes out for: organizers with several events see it at a glance */}
+        {eventTitle && (
+          <div className="flex items-center gap-3 rounded-xl border border-brand-200 bg-brand-50 px-3 py-2.5">
+            <CalendarDays className="h-5 w-5 shrink-0 text-brand-700" aria-hidden />
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-ink-500">Event</p>
+              <p className="truncate text-sm font-semibold text-ink-900">{eventTitle}</p>
+            </div>
+          </div>
+        )}
         {!picked && (
           <div className="grid gap-4 sm:grid-cols-2">
             {guestsOn && canApplicants ? (
