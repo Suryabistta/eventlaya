@@ -84,7 +84,8 @@ export const announcementsApi = {
   list: (eventId: string) => request<Announcement[]>(`/events/${eventId}/announcements/`),
   quote: (eventId: string, d: AnnouncementDraft) => post<AnnouncementQuote>(`/events/${eventId}/announcements/`, { ...d, dry_run: true }),
   send: (eventId: string, d: AnnouncementDraft) => post<Announcement>(`/events/${eventId}/announcements/`, d),
-  deliveries: (eventId: string, id: string) => request<{ counts: Record<DeliveryStatus, number>; results: Delivery[] }>(`/events/${eventId}/announcements/${id}/deliveries/`),
+  deliveries: (eventId: string, id: string) =>
+    request<{ message: Announcement; counts: Record<DeliveryStatus, number>; results: Delivery[] }>(`/events/${eventId}/announcements/${id}/deliveries/`),
   resendQuote: (eventId: string, id: string, ids?: string[]) =>
     post<{ count: number; sms_credits: number; sms_balance: number }>(`/events/${eventId}/announcements/${id}/resend/`, { ids, dry_run: true }),
   templates: () => request<MessageTemplate[]>('/events/announcement-templates/'),
@@ -121,3 +122,21 @@ export function audienceLabel(kind: AnnouncementTo, a: string, ticketTypes: { id
 
 /** Nepali (Unicode) text fits 70 characters per SMS instead of 160, so it uses about twice the credits. */
 export const isUnicode = (text: string) => [...text].some((c) => c.charCodeAt(0) > 127)
+
+/** What the Attendees / Applications shortcuts pass to /app/announcements/new (router state, so long lists of ids
+ *  stay out of the address). */
+export interface ComposeState {
+  /** The event the people were picked in: picked ids only apply to that event */
+  eventId?: string
+  to?: AnnouncementTo
+  audience?: string
+  ids?: string[]
+  /** "Hari Rai" or "3 attendees" */
+  pickedLabel?: string
+  /** Start with SMS only (the "Send SMS" row action) */
+  smsOnly?: boolean
+  /** Guest tags from the Attendees list, for the "Who" choices */
+  tags?: string[]
+  /** Where the organizer came from, for the back link */
+  from?: { href: string; label: string }
+}

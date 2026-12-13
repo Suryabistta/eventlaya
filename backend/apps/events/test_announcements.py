@@ -89,7 +89,9 @@ class AnnouncementTests(APITestCase):
             ok = self.client.post(resend, {}, format='json')
         self.assertEqual(ok.status_code, 202, ok.data)
         self.assertEqual(send.call_count, 1)  # only the failed one
-        counts = self.client.get(f'{self.url}{msg_id}/deliveries/').data['counts']
+        detail = self.client.get(f'{self.url}{msg_id}/deliveries/').data
+        self.assertEqual((detail['message']['id'], detail['message']['subject']), (msg_id, 'Hi'))  # the page opens from a link
+        counts = detail['counts']
         self.assertEqual((counts['sent'], counts['failed'], counts['no_number']), (2, 0, 1))
         self.assertEqual(MessageDelivery.objects.filter(attempts=2).count(), 1)
         with mock.patch(SMS_ON, return_value=True):

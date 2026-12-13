@@ -198,7 +198,7 @@ def _message(request, pk, message_id):
     event, err = _event_or_error(request, pk)
     if err:
         return None, err
-    return get_object_or_404(GuestMessage.objects.select_related('event__organizer'), pk=message_id, event=event), None
+    return get_object_or_404(GuestMessage.objects.select_related('event__organizer', 'sent_by'), pk=message_id, event=event), None
 
 
 class AnnouncementDeliveriesView(APIView):
@@ -212,8 +212,10 @@ class AnnouncementDeliveriesView(APIView):
         st = request.query_params.get('status')
         if st in DELIVERY_STATUSES:
             qs = qs.filter(status=st)
+        counts = sms_counts([msg.id])
         return Response({
-            'counts': sms_counts([msg.id]).get(msg.id, empty_counts()),
+            'message': message_dict(msg, counts),  # the announcement itself, so its page can open from a link
+            'counts': counts.get(msg.id, empty_counts()),
             'results': [{'id': str(x.id), 'name': x.name, 'email': x.email, 'phone': x.phone, 'status': x.status,
                          'status_display': x.get_status_display(), 'reason': x.reason, 'credits': x.credits,
                          'attempts': x.attempts, 'sent_at': x.sent_at,

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Armchair, ArrowRight, Download, FileText, Link2, LogIn, LogOut, MessageSquareText, Search, Send, Ticket as TicketIcon, UserCog, X } from 'lucide-react'
 import { formatDate } from '@/lib/dates'
@@ -7,7 +7,7 @@ import { request, tokenStore, type Ticket } from '@/services/api'
 import { AnswerValue, type Answer } from '@/components/ApplicationsCard'
 import { GuestEditModal, MessageGuestsModal, type GuestTicket } from '@/components/GuestTools'
 import { SeatsModal } from '@/components/SeatsModal'
-import { AnnouncementComposer } from '@/components/AnnouncementComposer'
+import type { ComposeState } from '@/lib/announcements'
 import { describeScan, postScan, type ScanType } from '@/components/GateScannerComponent'
 import { useModuleEnabled } from '@/lib/modules'
 import { Badge, Button, Card, CardHeader, EmptyState, Modal, Skeleton, useToast } from '@/components/ui'
@@ -63,7 +63,16 @@ export const AttendeesCard: React.FC<{
   // Announcements (module sms): pick rows, or one person, and message them by email and/or SMS
   const announceOn = useModuleEnabled('sms') && Boolean(canMessage)
   const [picked, setPicked] = useState<Set<string>>(new Set())
-  const [composer, setComposer] = useState<{ ids?: string[]; label?: string; smsOnly?: boolean } | null>(null)
+  // Announcements open on their own page, with the people picked here already chosen
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const setComposer = (c: { ids?: string[]; label?: string; smsOnly?: boolean }) =>
+    navigate('/app/announcements/new', {
+      state: {
+        eventId, to: 'guests', ids: c.ids, pickedLabel: c.label, smsOnly: c.smsOnly, tags: allTags,
+        from: { href: pathname, label: pathname.startsWith('/app/attendees') ? 'Attendees' : 'Dashboard' },
+      } satisfies ComposeState,
+    })
   const togglePick = (id: string) => setPicked((cur) => {
     const next = new Set(cur)
     if (next.has(id)) next.delete(id)
@@ -380,19 +389,6 @@ export const AttendeesCard: React.FC<{
         </div>
       )}
       {editing && <GuestEditModal eventId={eventId} ticket={editing} onClose={() => setEditing(null)} />}
-      {composer && (
-        <AnnouncementComposer
-          eventId={eventId}
-          to="guests"
-          ids={composer.ids}
-          pickedLabel={composer.label}
-          smsOnly={composer.smsOnly}
-          tags={allTags}
-          ticketTypes={ticketTypes}
-          onClose={() => setComposer(null)}
-          onSent={() => setPicked(new Set())}
-        />
-      )}
       {messaging && <MessageGuestsModal eventId={eventId} tags={allTags} ticketTypes={ticketTypes} onClose={() => setMessaging(false)} />}
       {answersOf && (
         <Modal open onClose={() => setAnswersOf(null)} size="lg" title={answersOf.attendee_name} description={`${answersOf.attendee_email} · ${answersOf.ticket_number}`}>

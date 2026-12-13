@@ -27,6 +27,8 @@ const DashboardPage = lazyPage(() => import('./pages/DashboardPage'), 'Dashboard
 const EventsPage = lazyPage(() => import('./pages/EventsPage'), 'EventsPage')
 const ApplicationsPage = lazyPage(() => import('./pages/ApplicationsPage'), 'ApplicationsPage')
 const AnnouncementsPage = lazyPage(() => import('./pages/AnnouncementsPage'), 'AnnouncementsPage')
+const NewAnnouncementPage = lazyPage(() => import('./pages/NewAnnouncementPage'), 'NewAnnouncementPage')
+const AnnouncementDetailPage = lazyPage(() => import('./pages/AnnouncementDetailPage'), 'AnnouncementDetailPage')
 const EventFormPage = lazyPage(() => import('./pages/EventFormPage'), 'EventFormPage')
 const FormBuilderPage = lazyPage(() => import('./pages/FormBuilderPage'), 'FormBuilderPage')
 const GateScannerPage = lazyPage(() => import('./pages/GateScannerPage'), 'GateScannerPage')
@@ -252,6 +254,8 @@ export const App: React.FC = () => {
                 <Route path="analytics" element={organizer(<EventAnalyticsPage />)} />
                 <Route path="applications" element={organizer(<ApplicationsPage />)} />
                 <Route path="announcements" element={organizer(<AnnouncementsPage />)} />
+                <Route path="announcements/new" element={organizer(<NewAnnouncementPage />)} />
+                <Route path="announcements/:id" element={organizer(<AnnouncementDetailPage />)} />
                 <Route path="events/new" element={organizer(<EventFormPage />)} />
                 <Route path="events/:id/edit" element={organizer(<EventFormPage />)} />
                 <Route path="events/:id/analytics" element={organizer(<EventAnalyticsPage />)} />

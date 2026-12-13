@@ -7,7 +7,8 @@ import { request, tokenStore } from '@/services/api'
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Modal, Skeleton, Textarea, useToast } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { useModuleEnabled } from '@/lib/modules'
-import { AnnouncementComposer } from '@/components/AnnouncementComposer'
+import { useNavigate } from 'react-router-dom'
+import type { ComposeState } from '@/lib/announcements'
 
 /** Open calls (registration_mode apply): the organizer screens every application. Backend: apps.dynamic_forms. */
 type Review = 'pending' | 'accepted' | 'rejected'
@@ -85,7 +86,15 @@ export const ApplicationsCard: React.FC<{ className?: string; eventId: string }>
   // Announcements (module sms): message the ones picked, the current filter, or one applicant
   const announceOn = useModuleEnabled('sms')
   const [picked, setPicked] = useState<Set<string>>(new Set())
-  const [composer, setComposer] = useState<{ ids?: string[]; audience?: string; label?: string; smsOnly?: boolean } | null>(null)
+  // Announcements open on their own page, with the applicants picked here (or the filter) already chosen
+  const navigate = useNavigate()
+  const setComposer = (c: { ids?: string[]; audience?: string; label?: string; smsOnly?: boolean }) =>
+    navigate('/app/announcements/new', {
+      state: {
+        eventId, to: 'applicants', audience: c.audience, ids: c.ids, pickedLabel: c.label, smsOnly: c.smsOnly,
+        from: { href: '/app/applications', label: 'Applications' },
+      } satisfies ComposeState,
+    })
   const togglePick = (id: string) => setPicked((cur) => {
     const next = new Set(cur)
     if (next.has(id)) next.delete(id)
@@ -323,20 +332,6 @@ export const ApplicationsCard: React.FC<{ className?: string; eventId: string }>
             />
           </div>
         </Modal>
-      )}
-      {composer && (
-        <AnnouncementComposer
-          eventId={eventId}
-          to="applicants"
-          audience={composer.audience}
-          ids={composer.ids}
-          pickedLabel={composer.label}
-          smsOnly={composer.smsOnly}
-          applicationsOn
-          guestsOn={false}
-          onClose={() => setComposer(null)}
-          onSent={() => setPicked(new Set())}
-        />
       )}
     </Card>
   )
