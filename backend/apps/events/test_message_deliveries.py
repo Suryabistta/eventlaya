@@ -23,7 +23,7 @@ class ProviderReplyTests(SimpleTestCase):
         self.assertTrue(provider_reply(200, {'error': False, 'data': {'valid': [{'mobile': '9812345678'}], 'invalid': []}}))
         no_balance = provider_reply(200, {'error': True, 'message': 'Not enough balance.'})
         self.assertFalse(no_balance)
-        self.assertEqual(no_balance.reason, 'Not enough balance.')
+        self.assertIn('not your credits', no_balance.reason)  # Eventlaya's provider account, not the organizer's
         self.assertFalse(provider_reply(200, {'error': False, 'data': {'valid': [], 'invalid': ['981']}}))
         self.assertFalse(provider_reply(200, None))  # not JSON
         self.assertEqual(provider_reply(401, {'message': 'Invalid token'}).reason, 'Invalid token')
@@ -35,7 +35,7 @@ class ProviderReplyTests(SimpleTestCase):
         with override_settings(AAKASH_SMS_TOKEN='t'), mock.patch.object(sms.requests, 'post', return_value=reply):
             result = sms.send_sms('9812345678', 'Hi')
         self.assertFalse(result)
-        self.assertEqual(result.reason, 'Not enough balance.')
+        self.assertIn('not your credits', result.reason)
         self.assertEqual(sms.send_sms('12345', 'Hi').reason, 'Not a Nepali mobile number')
 
 

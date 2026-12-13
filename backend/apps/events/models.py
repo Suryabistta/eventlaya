@@ -866,12 +866,21 @@ class TicketBatch(models.Model):
 
 
 class GuestMessage(models.Model):
-    """A message the organizer sent to guests (email, plus app push to guests with the app). Module guest_management."""
+    """A message the organizer sent to guests or applicants: email (plus app push), SMS, or both. Sent from Attendees
+    (module guest_management) or Announcements (module sms)."""
+
+    class Kind(models.TextChoices):
+        GUESTS = 'guests', 'Attendees'
+        APPLICANTS = 'applicants', 'Applicants'
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name='guest_messages')
+    kind = models.CharField(max_length=12, choices=Kind.choices, default=Kind.GUESTS)
+    by_email = models.BooleanField(default=True)
     subject = models.CharField(max_length=150)
     body = models.TextField(max_length=3000)
-    # all | not_arrived | inside | tag:<tag> | type:<ticket type id>
+    # Guests: all | not_arrived | inside | tag:<tag> | type:<ticket type id>. Applicants: all | pending | accepted |
+    # rejected. Either: selected (people picked by hand)
     audience = models.CharField(max_length=80, default='all')
     recipients = models.PositiveIntegerField(default=0)
     # Guests texted as well (SMS credits, module sms); 0 when it went by email only
@@ -901,6 +910,7 @@ class MessageDelivery(models.Model):
     message = models.ForeignKey(GuestMessage, on_delete=models.CASCADE, related_name='deliveries')
     channel = models.CharField(max_length=10, default='sms')
     ticket = models.ForeignKey('EventTicket', null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    response = models.ForeignKey('dynamic_forms.FormResponse', null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     name = models.CharField(max_length=200, blank=True)
     email = models.CharField(max_length=254, blank=True)
     phone = models.CharField(max_length=30, blank=True)

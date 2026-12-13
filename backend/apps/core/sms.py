@@ -47,7 +47,12 @@ def provider_reply(status_code, body):
     if not isinstance(body, dict):
         return SmsResult(False, 'Unexpected reply from the SMS provider')
     if body.get('error'):
-        return SmsResult(False, (body.get('message') or 'The SMS provider refused it')[:200])
+        msg = body.get('message') or 'The SMS provider refused it'
+        if 'balance' in msg.lower() or 'credit' in msg.lower():
+            # Eventlaya's own provider account is empty: say so, so organizers don't think it's their credits
+            logger.error('Aakash SMS account: %s', msg)
+            return SmsResult(False, 'The SMS service is unavailable right now (not your credits). Try again later.')
+        return SmsResult(False, msg[:200])
     data = body.get('data')
     if isinstance(data, dict) and 'valid' in data and not data.get('valid'):
         return SmsResult(False, 'The SMS provider rejected the number')

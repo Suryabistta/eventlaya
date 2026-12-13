@@ -101,7 +101,7 @@ def notify_arrival(ticket, gate_name=''):
 
 def audience_tickets(event, audience):
     """Tickets the message goes to. audience: all | not_arrived | inside | tag:<tag> | type:<ticket type id>."""
-    qs = event.tickets.exclude(status__in=[EventTicket.Status.CANCELLED, EventTicket.Status.RESERVED])
+    qs = event.tickets.select_related('user').exclude(status__in=[EventTicket.Status.CANCELLED, EventTicket.Status.RESERVED])
     if audience == 'not_arrived':
         return qs.filter(first_check_in__isnull=True)
     if audience == 'inside':
@@ -183,7 +183,7 @@ class GuestMessagesView(APIView):
         event, err = _event_or_error(request, pk)
         if err:
             return err
-        msgs = list(event.guest_messages.select_related('sent_by')[:50])
+        msgs = list(event.guest_messages.filter(kind=GuestMessage.Kind.GUESTS).select_related('sent_by')[:50])
         counts = sms_counts([m.id for m in msgs])
         return Response([
             {'id': str(m.id), 'subject': m.subject, 'body': m.body, 'audience': m.audience, 'recipients': m.recipients,
@@ -241,7 +241,7 @@ class GuestMessagesView(APIView):
 def guest_phones(tickets):
     """One per Nepali mobile number among the guests."""
     from apps.core.sms import normalize
-    return sorted({p for p in (normalize(t.attendee_phone) for t in tickets) if p})
+    return sorted({p for p in (normalize(t.contact_phone) for t in tickets) if p})
 
 
 def sms_text(event, text):
@@ -288,26 +288,46 @@ def sms_counts(message_ids):
     return out
 
 
-def queue_sms(message, tickets):
+class Person:
+    """Someone a message goes to: an attendee (ticket) or an applicant (form response)."""
+    __slots__ = ('name', 'email', 'phone', 'user_id', 'ticket', 'response')
+
+    def __init__(self, name, email, phone, user_id=None, ticket=None, response=None):
+        self.name, self.email, self.phone = name or '', (email or '').strip().lower(), phone or ''
+        self.user_id, self.ticket, self.response = user_id, ticket, response
+
+    @classmethod
+    def of_ticket(cls, t):
+        return cls(t.attendee_name, t.attendee_email, t.contact_phone, t.user_id, ticket=t)
+
+    @classmethod
+    def of_response(cls, r):
+        return cls(r.submitter_name, r.submitter_email, r.submitter_phone, response=r)
+
+
+def queue_sms(message, people):
     """One queued row per phone number (texted once even when it is on several tickets), and a `no_number` row for
-    each guest (by email) with no usable Nepali mobile on any ticket."""
+    each person (by email) with no usable Nepali mobile. `people`: Person objects or tickets. Returns phones queued."""
     from apps.core.sms import normalize
     rows, phones, covered, missing = [], set(), set(), {}
-    for t in tickets:
-        email = (t.attendee_email or '').strip().lower()
-        phone = normalize(t.attendee_phone)
+
+    def row(p, **extra):
+        return MessageDelivery(message=message, ticket=p.ticket, response=p.response, name=p.name[:200], email=p.email[:254], **extra)
+
+    for p in people:
+        p = p if isinstance(p, Person) else Person.of_ticket(p)
+        phone = normalize(p.phone)
         if phone:
-            covered.add(email)
+            covered.add(p.email)
             if phone not in phones:
                 phones.add(phone)
-                rows.append(MessageDelivery(message=message, ticket=t, name=t.attendee_name[:200], email=email, phone=phone))
+                rows.append(row(p, phone=phone))
         else:
-            missing.setdefault(email or f'ticket:{t.pk}', t)
-    for key, t in missing.items():
+            key = p.email or f'{id(p)}'
+            missing.setdefault(key, p)
+    for key, p in missing.items():
         if key not in covered:
-            rows.append(MessageDelivery(message=message, ticket=t, name=t.attendee_name[:200], email=(t.attendee_email or '')[:254],
-                                        phone=(t.attendee_phone or '')[:30], status=MessageDelivery.Status.NO_NUMBER,
-                                        reason='No Nepali mobile number on the ticket'))
+            rows.append(row(p, phone=p.phone[:30], status=MessageDelivery.Status.NO_NUMBER, reason='No Nepali mobile number'))
     MessageDelivery.objects.bulk_create(rows)
     return len(phones)
 

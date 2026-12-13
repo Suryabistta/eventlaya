@@ -45,6 +45,7 @@ import {
   GalleryHorizontal,
   Image as ImageIcon,
   Printer,
+  Megaphone,
 } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { cn } from '@/lib/utils'
@@ -88,6 +89,7 @@ interface NavExtras {
   payments: boolean
   printedTickets: boolean
   contests: boolean
+  sms: boolean
   /** Applications page: current event takes applications; badge = waiting for review */
   applications: boolean
   applicationsModule: boolean
@@ -97,7 +99,7 @@ interface NavExtras {
   ticketsOn: boolean
   passes: boolean
 }
-const noExtras: NavExtras = { chat: false, chatUnread: 0, reviews: false, marketplace: true, whiteLabel: true, payments: true, printedTickets: false, contests: false, applications: false, applicationsModule: false, applicationsPending: 0, kind: null, ticketsOn: false, passes: false }
+const noExtras: NavExtras = { chat: false, chatUnread: 0, reviews: false, marketplace: true, whiteLabel: true, payments: true, printedTickets: false, contests: false, applications: false, applicationsModule: false, applicationsPending: 0, kind: null, ticketsOn: false, passes: false, sms: false }
 
 /** Modules on for this user + chat unread count, for the sidebar, More sheet and tab bar. */
 function useNavExtras(): NavExtras {
@@ -129,6 +131,7 @@ function useNavExtras(): NavExtras {
     whiteLabel: modules.enabled('white_label'),
     payments: modules.enabled('payments'),
     contests: modules.enabled('voting') && modules.enabled('contests'),
+    sms: modules.enabled('sms'),
   }
 }
 
@@ -167,6 +170,8 @@ const eventTools = (x: NavExtras): NavGroup => {
   if (k === 'pageant' || x.applications || (k && x.applicationsModule)) {
     items.push({ label: 'Applications', to: '/app/applications', icon: Inbox, roles: ORGANIZER, badge: x.applicationsPending })
   }
+  // Email and SMS to attendees and applicants, with who each SMS reached (module sms)
+  if (k && x.sms) items.push({ label: 'Announcements', to: '/app/announcements', icon: Megaphone, roles: ORGANIZER })
   if (k) items.push({ label: 'Dynamic forms', to: '/app/forms', icon: FileText, roles: ORGANIZER })
   if (k === 'pageant') items.push({ label: 'Voting', to: '/app/voting', icon: Vote, roles: ORGANIZER })
   if (x.ticketsOn && k !== 'registration') {

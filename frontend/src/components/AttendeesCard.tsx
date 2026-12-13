@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Armchair, ArrowRight, Download, FileText, Link2, LogIn, LogOut, Search, Send, Ticket as TicketIcon, UserCog } from 'lucide-react'
+import { Armchair, ArrowRight, Download, FileText, Link2, LogIn, LogOut, MessageSquareText, Search, Send, Ticket as TicketIcon, UserCog, X } from 'lucide-react'
 import { formatDate } from '@/lib/dates'
 import { request, tokenStore, type Ticket } from '@/services/api'
 import { AnswerValue, type Answer } from '@/components/ApplicationsCard'
 import { GuestEditModal, MessageGuestsModal, type GuestTicket } from '@/components/GuestTools'
 import { SeatsModal } from '@/components/SeatsModal'
+import { AnnouncementComposer } from '@/components/AnnouncementComposer'
 import { describeScan, postScan, type ScanType } from '@/components/GateScannerComponent'
 import { useModuleEnabled } from '@/lib/modules'
 import { Badge, Button, Card, CardHeader, EmptyState, Modal, Skeleton, useToast } from '@/components/ui'
@@ -59,6 +60,16 @@ export const AttendeesCard: React.FC<{
   const guestsOn = useModuleEnabled('guest_management')
   const [editing, setEditing] = useState<GuestTicket | null>(null)
   const [messaging, setMessaging] = useState(false)
+  // Announcements (module sms): pick rows, or one person, and message them by email and/or SMS
+  const announceOn = useModuleEnabled('sms') && Boolean(canMessage)
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [composer, setComposer] = useState<{ ids?: string[]; label?: string; smsOnly?: boolean } | null>(null)
+  const togglePick = (id: string) => setPicked((cur) => {
+    const next = new Set(cur)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    return next
+  })
   const allTags = useMemo(() => [...new Set((tickets as GuestTicket[]).flatMap((t) => t.guest_tags ?? []))], [tickets])
   // Registration form answers per ticket (only the buyer's ticket carries them)
   const { data: responses = [] } = useQuery({
@@ -133,8 +144,8 @@ export const AttendeesCard: React.FC<{
                 Seats
               </Button>
             )}
-            {guestsOn && canMessage && tickets.length > 0 && (
-              <Button variant="secondary" size="sm" icon={<Send className="h-4 w-4" />} onClick={() => setMessaging(true)}>
+            {(announceOn || (guestsOn && canMessage)) && tickets.length > 0 && (
+              <Button variant="secondary" size="sm" icon={<Send className="h-4 w-4" />} onClick={() => (announceOn ? setComposer({}) : setMessaging(true))}>
                 Message guests
               </Button>
             )}
@@ -182,6 +193,17 @@ export const AttendeesCard: React.FC<{
         </div>
       )}
 
+      {announceOn && picked.size > 0 && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-brand-100 bg-brand-50 px-5 py-2.5 text-sm">
+          <span className="font-semibold text-ink-900">{picked.size} selected</span>
+          <Button size="sm" icon={<Send className="h-4 w-4" />} onClick={() => setComposer({ ids: [...picked], label: `${picked.size} ${picked.size === 1 ? 'attendee' : 'attendees'}` })}>
+            Message
+          </Button>
+          <Button size="sm" variant="ghost" icon={<X className="h-4 w-4" />} onClick={() => setPicked(new Set())}>
+            Clear
+          </Button>
+        </div>
+      )}
       {loading ? (
         <div className="space-y-3 p-5">
           {[0, 1, 2, 3].map((i) => (
@@ -202,6 +224,17 @@ export const AttendeesCard: React.FC<{
           <table className="w-full text-left text-sm">
             <thead className="sticky top-0 z-[1] bg-ink-50 text-xs text-ink-500">
               <tr>
+                {announceOn && (
+                  <th scope="col" className="w-10 pl-5 pr-1 py-2.5">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all shown"
+                      checked={shown.length > 0 && shown.every((t) => picked.has(t.id))}
+                      onChange={(e) => setPicked(e.target.checked ? new Set([...picked, ...shown.map((t) => t.id)]) : new Set([...picked].filter((id) => !shown.some((t) => t.id === id))))}
+                      className="h-4 w-4 rounded border-ink-300 text-brand-600"
+                    />
+                  </th>
+                )}
                 <th scope="col" className="px-5 py-2.5 font-medium">Attendee</th>
                 <th scope="col" className="hidden px-4 py-2.5 font-medium 2xl:table-cell">{formOnly ? 'Registration no.' : 'Ticket'}</th>
                 {hasSeats && <th scope="col" className="px-4 py-2.5 font-medium">Seat</th>}
@@ -227,7 +260,12 @@ export const AttendeesCard: React.FC<{
               {shown.map((t) => {
                 const s = formOnly && t.status !== 'cancelled' ? { label: 'Registered', tone: 'success' as const } : ticketStatus[t.status]
                 return (
-                  <tr key={t.id} className="hover:bg-ink-50/70">
+                  <tr key={t.id} className={cn('hover:bg-ink-50/70', picked.has(t.id) && 'bg-brand-50/50')}>
+                    {announceOn && (
+                      <td className="w-10 pl-5 pr-1 py-3">
+                        <input type="checkbox" aria-label={`Select ${t.attendee_name}`} checked={picked.has(t.id)} onChange={() => togglePick(t.id)} className="h-4 w-4 rounded border-ink-300 text-brand-600" />
+                      </td>
+                    )}
                     <td className="max-w-[280px] px-5 py-3">
                       <div className="flex items-center gap-3">
                         <span className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-50 text-xs font-bold text-brand-700 sm:flex" aria-hidden>
@@ -277,6 +315,12 @@ export const AttendeesCard: React.FC<{
                       {formatDate(new Date(t.created_at), 'short')}
                     </td>
                     <td className="whitespace-nowrap px-2 py-3 text-right">
+                      {announceOn && (t.contact_phone || t.attendee_phone) && (
+                        <Button variant="ghost" size="sm" onClick={() => setComposer({ ids: [t.id], label: t.attendee_name, smsOnly: true })} aria-label={`Send an SMS to ${t.attendee_name}`}>
+                          <MessageSquareText className="h-4 w-4 text-ink-500" aria-hidden />
+                          <span className="hidden xl:inline">SMS</span>
+                        </Button>
+                      )}
                       {guestsOn && (
                         <Button variant="ghost" size="sm" onClick={() => setEditing(t as GuestTicket)} aria-label={`Tags and note for ${t.attendee_name}`}>
                           <UserCog className="h-4 w-4 text-ink-500" aria-hidden />
@@ -336,6 +380,19 @@ export const AttendeesCard: React.FC<{
         </div>
       )}
       {editing && <GuestEditModal eventId={eventId} ticket={editing} onClose={() => setEditing(null)} />}
+      {composer && (
+        <AnnouncementComposer
+          eventId={eventId}
+          to="guests"
+          ids={composer.ids}
+          pickedLabel={composer.label}
+          smsOnly={composer.smsOnly}
+          tags={allTags}
+          ticketTypes={ticketTypes}
+          onClose={() => setComposer(null)}
+          onSent={() => setPicked(new Set())}
+        />
+      )}
       {messaging && <MessageGuestsModal eventId={eventId} tags={allTags} ticketTypes={ticketTypes} onClose={() => setMessaging(false)} />}
       {answersOf && (
         <Modal open onClose={() => setAnswersOf(null)} size="lg" title={answersOf.attendee_name} description={`${answersOf.attendee_email} · ${answersOf.ticket_number}`}>

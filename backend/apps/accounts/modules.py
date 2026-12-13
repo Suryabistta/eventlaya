@@ -56,8 +56,8 @@ MODULES = [
      'to guests.', 'UserCheck', 21, ['organizer', 'staff']),
     ('favourites', 'Saved events', 'Signed-in people save events they like and find them again on any device.', 'Heart', 23,
      ['organizer', 'staff', 'attendee', 'vendor']),
-    ('sms', 'SMS messages', 'Text messages to contestants and guests, paid from SMS credits: included with the plan '
-     'and topped up on request.', 'MessageSquareText', 22, ['organizer']),
+    ('sms', 'SMS messages', 'Announcements to attendees and applicants, and texts to contestants, paid from SMS '
+     'credits: included with the plan and topped up on request.', 'MessageSquareText', 22, ['organizer']),
     ('stage_schedule', 'Scheduled stages', 'Registration or tickets open by themselves at a set time, for example when '
      'applications close.', 'CalendarClock', 24, ['organizer', 'staff', 'attendee']),
     ('organizer_alerts', 'Organizer email alerts', 'Email the organizer when someone registers, buys tickets or applies '
@@ -88,6 +88,7 @@ PATH_MODULES = [
     (re.compile(r'^/api/events/[0-9a-f-]{36}/(gate|gates|tickets|export-attendees|broadcast)/'), 'gate_scanner'),
     (re.compile(r'^/api/events/[0-9a-f-]{36}/export-applications/'), 'applications'),
     (re.compile(r'^/api/events/[0-9a-f-]{36}/(guests|guest-messages|arrivals)/'), 'guest_management'),
+    (re.compile(r'^/api/events/[0-9a-f-]{36}/announcements/'), 'sms'),
     (re.compile(r'^/api/events/'), 'events'),
     (re.compile(r'^/api/forms/events/[^/]+/register/'), 'events'),  # attendee registration belongs to events
     (re.compile(r'^/api/forms/events/[^/]+/upload/'), 'events'),  # files for registration and application answers

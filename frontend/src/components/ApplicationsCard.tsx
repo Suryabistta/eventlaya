@@ -2,10 +2,12 @@ import React, { useMemo, useState } from 'react'
 import { downloadApiFile } from '@/lib/download'
 import { formatDate } from '@/lib/dates'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Download, FileText, Search, X } from 'lucide-react'
+import { Check, Download, FileText, MessageSquareText, Search, Send, X } from 'lucide-react'
 import { request, tokenStore } from '@/services/api'
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Modal, Skeleton, Textarea, useToast } from '@/components/ui'
 import { cn } from '@/lib/utils'
+import { useModuleEnabled } from '@/lib/modules'
+import { AnnouncementComposer } from '@/components/AnnouncementComposer'
 
 /** Open calls (registration_mode apply): the organizer screens every application. Backend: apps.dynamic_forms. */
 type Review = 'pending' | 'accepted' | 'rejected'
@@ -80,6 +82,16 @@ export const ApplicationsCard: React.FC<{ className?: string; eventId: string }>
   const [open, setOpen] = useState<Application | null>(null)
   const [note, setNote] = useState('')
   const [exporting, setExporting] = useState(false)
+  // Announcements (module sms): message the ones picked, the current filter, or one applicant
+  const announceOn = useModuleEnabled('sms')
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [composer, setComposer] = useState<{ ids?: string[]; audience?: string; label?: string; smsOnly?: boolean } | null>(null)
+  const togglePick = (id: string) => setPicked((cur) => {
+    const next = new Set(cur)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    return next
+  })
   const onExport = async () => {
     setExporting(true)
     try {
@@ -134,9 +146,25 @@ export const ApplicationsCard: React.FC<{ className?: string; eventId: string }>
         title="Applications"
         description={`${data.length} received, ${data.filter((a) => a.review_status === 'pending').length} to review. Open one to read it and accept or decline.`}
         actions={
-          <Button variant="secondary" size="sm" loading={exporting} icon={<Download className="h-4 w-4" />} onClick={onExport}>
-            Export CSV
-          </Button>
+          <div className="flex gap-2">
+            {announceOn && data.length > 0 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Send className="h-4 w-4" />}
+                onClick={() =>
+                  picked.size
+                    ? setComposer({ ids: [...picked], label: `${picked.size} ${picked.size === 1 ? 'applicant' : 'applicants'}` })
+                    : setComposer({ audience: filter })
+                }
+              >
+                {picked.size ? `Message ${picked.size} selected` : filter === 'all' ? 'Message applicants' : `Message ${FILTERS.find((f) => f.key === filter)!.label.toLowerCase()}`}
+              </Button>
+            )}
+            <Button variant="secondary" size="sm" loading={exporting} icon={<Download className="h-4 w-4" />} onClick={onExport}>
+              Export CSV
+            </Button>
+          </div>
         }
       />
       {data.length > 0 && (
@@ -183,15 +211,45 @@ export const ApplicationsCard: React.FC<{ className?: string; eventId: string }>
         <EmptyState title="Nothing here" description="Try another filter or search." />
       ) : (
         <ul className="max-h-[560px] divide-y divide-ink-100 overflow-auto">
+          {announceOn && (
+            <li className="flex items-center gap-3 bg-ink-50 px-5 py-2 text-xs text-ink-500">
+              <input
+                type="checkbox"
+                aria-label="Select all shown"
+                checked={shown.every((a) => picked.has(a.id))}
+                onChange={(e) => setPicked(e.target.checked ? new Set([...picked, ...shown.map((a) => a.id)]) : new Set([...picked].filter((id) => !shown.some((a) => a.id === id))))}
+                className="h-4 w-4 rounded border-ink-300 text-brand-600"
+              />
+              {picked.size ? (
+                <span>
+                  {picked.size} selected ·{' '}
+                  <button type="button" className="font-semibold text-brand-700 hover:underline" onClick={() => setPicked(new Set())}>
+                    Clear
+                  </button>
+                </span>
+              ) : (
+                <span>Select to message some of them</span>
+              )}
+            </li>
+          )}
           {shown.map((a) => (
-            <li key={a.id}>
+            <li key={a.id} className={cn('flex items-center', picked.has(a.id) && 'bg-brand-50/50')}>
+              {announceOn && (
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${a.submitter_name}`}
+                  checked={picked.has(a.id)}
+                  onChange={() => togglePick(a.id)}
+                  className="ml-5 h-4 w-4 shrink-0 rounded border-ink-300 text-brand-600"
+                />
+              )}
               <button
                 type="button"
                 onClick={() => {
                   setOpen(a)
                   setNote(a.rejection_note)
                 }}
-                className="flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-ink-50/70"
+                className={cn('flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-ink-50/70', announceOn && 'pl-3')}
               >
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-semibold text-ink-900">{a.submitter_name}</p>
@@ -217,6 +275,16 @@ export const ApplicationsCard: React.FC<{ className?: string; eventId: string }>
           description={`${open.submitter_email}${open.submitter_phone ? ` · ${open.submitter_phone}` : ''}${open.number ? ` · ${open.number}` : ''}`}
           footer={
             <>
+              {announceOn && (
+                <Button
+                  variant="ghost"
+                  className="mr-auto"
+                  icon={<MessageSquareText className="h-4 w-4" />}
+                  onClick={() => setComposer({ ids: [open.id], label: open.submitter_name, smsOnly: Boolean(open.submitter_phone) })}
+                >
+                  Message
+                </Button>
+              )}
               {open.review_status !== 'pending' && (
                 <Button variant="ghost" disabled={review.isPending} onClick={() => review.mutate({ id: open.id, status: 'pending' })}>
                   Back to review
@@ -255,6 +323,20 @@ export const ApplicationsCard: React.FC<{ className?: string; eventId: string }>
             />
           </div>
         </Modal>
+      )}
+      {composer && (
+        <AnnouncementComposer
+          eventId={eventId}
+          to="applicants"
+          audience={composer.audience}
+          ids={composer.ids}
+          pickedLabel={composer.label}
+          smsOnly={composer.smsOnly}
+          applicationsOn
+          guestsOn={false}
+          onClose={() => setComposer(null)}
+          onSent={() => setPicked(new Set())}
+        />
       )}
     </Card>
   )
