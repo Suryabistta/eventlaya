@@ -877,10 +877,44 @@ class GuestMessage(models.Model):
     # Guests texted as well (SMS credits, module sms); 0 when it went by email only
     sms_recipients = models.PositiveIntegerField(default=0)
     sent_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name='+')
+    # The exact SMS text, so a send cut short (server restart) or "resend to failed" sends the same words
+    sms_text = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ['-created_at']
+
+
+class MessageDelivery(models.Model):
+    """One person's SMS for a GuestMessage: queued, then sent or failed (with the reason). People without a usable
+    number get a `no_number` row so the organizer sees who wasn't texted."""
+
+    class Status(models.TextChoices):
+        QUEUED = 'queued', 'Waiting'
+        SENDING = 'sending', 'Sending'
+        SENT = 'sent', 'Sent'
+        FAILED = 'failed', 'Failed'
+        NO_CREDITS = 'no_credits', 'Not enough credits'
+        NO_NUMBER = 'no_number', 'No mobile number'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    message = models.ForeignKey(GuestMessage, on_delete=models.CASCADE, related_name='deliveries')
+    channel = models.CharField(max_length=10, default='sms')
+    ticket = models.ForeignKey('EventTicket', null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    name = models.CharField(max_length=200, blank=True)
+    email = models.CharField(max_length=254, blank=True)
+    phone = models.CharField(max_length=30, blank=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.QUEUED, db_index=True)
+    reason = models.CharField(max_length=255, blank=True)
+    credits = models.PositiveIntegerField(default=0)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['created_at', 'name']
+        indexes = [models.Index(fields=['message', 'status'])]
 
 
 class EventFavourite(models.Model):

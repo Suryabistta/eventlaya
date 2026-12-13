@@ -3,7 +3,8 @@
 PATCH /api/events/<id>/guests/<ticket id>/        {tags, note}: guest tags (VIP, Press...) and a host note
 GET   /api/events/<id>/arrivals/                   latest first check-ins (live feed on the dashboard)
 GET   /api/events/<id>/guest-messages/             messages sent to guests
-POST  /api/events/<id>/guest-messages/             {subject, body, audience}: email (+ app push) to guests
+POST  /api/events/<id>/guest-messages/             {subject, body, audience, sms?}: email (+ app push, + SMS) to guests
+GET   /api/events/<id>/guest-messages/<msg id>/deliveries/?status=   who was texted: sent / failed (reason) / no number
 Arrival alerts (`notify_arrival`) and reminders (`send_due_reminders`) run from the gate scan and a scheduled job.
 """
 import logging
@@ -16,7 +17,7 @@ from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Event, EventTicket, GuestMessage
+from .models import Event, EventTicket, GuestMessage, MessageDelivery
 from .views import can_manage_event, can_operate_event
 
 logger = logging.getLogger(__name__)
@@ -182,11 +183,13 @@ class GuestMessagesView(APIView):
         event, err = _event_or_error(request, pk)
         if err:
             return err
+        msgs = list(event.guest_messages.select_related('sent_by')[:50])
+        counts = sms_counts([m.id for m in msgs])
         return Response([
             {'id': str(m.id), 'subject': m.subject, 'body': m.body, 'audience': m.audience, 'recipients': m.recipients,
-             'sms_recipients': m.sms_recipients,
+             'sms_recipients': m.sms_recipients, 'sms': counts.get(m.id, empty_counts()),
              'sent_by': m.sent_by.get_full_name() or m.sent_by.email if m.sent_by_id else '', 'created_at': m.created_at}
-            for m in event.guest_messages.select_related('sent_by')[:50]
+            for m in msgs
         ])
 
     def post(self, request, pk):
@@ -226,10 +229,12 @@ class GuestMessagesView(APIView):
         if request.data.get('dry_run'):
             return Response({'recipients': len(recipients)})
         send_to_guests(event, subject, body, recipients, background=True)
-        if phones:
-            send_sms_to_guests(event, phones, f'{subject}. {body}')
         msg = GuestMessage.objects.create(event=event, subject=subject, body=body, audience=audience,
-                                          recipients=len(recipients), sms_recipients=len(phones), sent_by=request.user)
+                                          recipients=len(recipients), sms_recipients=len(phones), sent_by=request.user,
+                                          sms_text=sms_text(event, f'{subject}. {body}') if sms else '')
+        if sms:
+            queue_sms(msg, tickets)
+            start_delivery(msg)
         return Response({'id': str(msg.id), 'recipients': msg.recipients, 'sms_recipients': msg.sms_recipients}, status=status.HTTP_201_CREATED)
 
 
@@ -263,6 +268,128 @@ def send_sms_to_guests(event, phones, text):
 
     from django.conf import settings
     transaction.on_commit(run if getattr(settings, 'SMS_SYNC', False) else lambda: threading.Thread(target=run, daemon=True).start())
+
+
+DELIVERY_STATUSES = [c for c, _ in MessageDelivery.Status.choices]
+
+
+def empty_counts():
+    return {st: 0 for st in DELIVERY_STATUSES}
+
+
+def sms_counts(message_ids):
+    """{message id: {queued, sending, sent, failed, no_credits, no_number}} for the SMS part of each message."""
+    from django.db.models import Count
+    out = {}
+    rows = (MessageDelivery.objects.filter(message_id__in=message_ids, channel='sms')
+            .values('message_id', 'status').annotate(n=Count('id')))
+    for r in rows:
+        out.setdefault(r['message_id'], empty_counts())[r['status']] = r['n']
+    return out
+
+
+def queue_sms(message, tickets):
+    """One queued row per phone number (texted once even when it is on several tickets), and a `no_number` row for
+    each guest (by email) with no usable Nepali mobile on any ticket."""
+    from apps.core.sms import normalize
+    rows, phones, covered, missing = [], set(), set(), {}
+    for t in tickets:
+        email = (t.attendee_email or '').strip().lower()
+        phone = normalize(t.attendee_phone)
+        if phone:
+            covered.add(email)
+            if phone not in phones:
+                phones.add(phone)
+                rows.append(MessageDelivery(message=message, ticket=t, name=t.attendee_name[:200], email=email, phone=phone))
+        else:
+            missing.setdefault(email or f'ticket:{t.pk}', t)
+    for key, t in missing.items():
+        if key not in covered:
+            rows.append(MessageDelivery(message=message, ticket=t, name=t.attendee_name[:200], email=(t.attendee_email or '')[:254],
+                                        phone=(t.attendee_phone or '')[:30], status=MessageDelivery.Status.NO_NUMBER,
+                                        reason='No Nepali mobile number on the ticket'))
+    MessageDelivery.objects.bulk_create(rows)
+    return len(phones)
+
+
+def start_delivery(message):
+    """Send the queued SMS after the request commits: in a thread (SMS_SYNC=True in tests: right away)."""
+    import threading
+    from django.conf import settings
+    from django.db import transaction
+    run = lambda: deliver_sms(message.pk)  # noqa: E731
+    transaction.on_commit(run if getattr(settings, 'SMS_SYNC', False) else lambda: threading.Thread(target=run, daemon=True).start())
+
+
+def deliver_sms(message_id):
+    """Text every queued row of a message on the organizer's credits. Each row is claimed before it is sent, so two
+    workers (the thread and the resume job) never text the same number twice. Returns how many were sent."""
+    from django.db.models import F
+    from apps.platform.sms_credits import paid_sms
+    S = MessageDelivery.Status
+    message = GuestMessage.objects.select_related('event__organizer').filter(pk=message_id).first()
+    if not message or not message.sms_text:
+        return 0
+    org, note, sent = message.event.organizer, f'{message.event.title}: guest SMS'[:255], 0
+    while True:
+        row = message.deliveries.filter(status=S.QUEUED, channel='sms').order_by('created_at', 'id').first()
+        if not row:
+            return sent
+        if not MessageDelivery.objects.filter(pk=row.pk, status=S.QUEUED).update(
+                status=S.SENDING, attempts=F('attempts') + 1, updated_at=timezone.now()):
+            continue  # another worker took it
+        try:
+            result, reason, used = paid_sms(org, row.phone, message.sms_text, note)
+        except Exception as e:  # one bad row must not stop the rest
+            logger.warning('Guest SMS %s failed: %s', row.pk, e)
+            result, reason, used = 'failed', 'Something went wrong while sending', 0
+        if result == 'no_credits':
+            # Out of credits: this one and everything still waiting stop here (nothing is charged)
+            MessageDelivery.objects.filter(pk=row.pk).update(status=S.NO_CREDITS, reason=reason, updated_at=timezone.now())
+            message.deliveries.filter(status=S.QUEUED).update(status=S.NO_CREDITS, reason=reason, updated_at=timezone.now())
+            return sent
+        status_ = {'sent': S.SENT, 'no_number': S.NO_NUMBER}.get(result, S.FAILED)
+        MessageDelivery.objects.filter(pk=row.pk).update(
+            status=status_, reason=reason[:255], credits=used, updated_at=timezone.now(),
+            sent_at=timezone.now() if status_ == S.SENT else None)
+        sent += status_ == S.SENT
+
+
+STUCK_AFTER = timedelta(minutes=15)
+RESUME_AFTER = timedelta(minutes=5)
+
+
+def resume_deliveries(now=None):
+    """Finish guest SMS cut short by a server restart. Run with the reminders job every 10 minutes.
+    A row left `sending` for 15 minutes may or may not have gone out: it is marked failed (not resent by itself)."""
+    S = MessageDelivery.Status
+    now = now or timezone.now()
+    MessageDelivery.objects.filter(status=S.SENDING, updated_at__lt=now - STUCK_AFTER).update(
+        status=S.FAILED, reason='Interrupted while sending; it may not have arrived', updated_at=now)
+    ids = (MessageDelivery.objects.filter(status=S.QUEUED, channel='sms', message__created_at__lt=now - RESUME_AFTER)
+           .values_list('message_id', flat=True).distinct())
+    return sum(deliver_sms(i) for i in list(ids))
+
+
+class MessageDeliveriesView(APIView):
+    """Who a guest message was texted to, with the result for each person."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk, message_id):
+        event, err = _event_or_error(request, pk)
+        if err:
+            return err
+        message = get_object_or_404(GuestMessage, pk=message_id, event=event)
+        qs = message.deliveries.all()
+        st = request.query_params.get('status')
+        if st in DELIVERY_STATUSES:
+            qs = qs.filter(status=st)
+        return Response({
+            'counts': sms_counts([message.id]).get(message.id, empty_counts()),
+            'results': [{'id': str(d.id), 'name': d.name, 'email': d.email, 'phone': d.phone, 'status': d.status,
+                         'status_display': d.get_status_display(), 'reason': d.reason, 'credits': d.credits,
+                         'sent_at': d.sent_at, 'ticket_id': str(d.ticket_id) if d.ticket_id else None} for d in qs[:2000]],
+        })
 
 
 def send_due_reminders(now=None):

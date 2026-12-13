@@ -35,19 +35,28 @@ def add_credits(org, credits, kind, note='', by=None):
 def send_paid_sms(org, phone, text, note=''):
     """Send one SMS on the organizer's credits. Returns True when sent; False when the module is off for them, the
     balance is too low, the number isn't a Nepali mobile, or the provider failed (the credits are given back)."""
+    return paid_sms(org, phone, text, note)[0] == 'sent'
+
+
+def paid_sms(org, phone, text, note=''):
+    """Like send_paid_sms, but says what happened: (status, reason, credits used). status is one of
+    sent | failed | no_credits | no_number | unavailable."""
     from apps.accounts.modules import module_enabled
     from apps.core.sms import normalize, send_sms, sms_enabled
     text = text[:600]
-    if not org or not normalize(phone) or not sms_enabled() or not module_enabled('sms', org):
-        return False
+    if not normalize(phone):
+        return 'no_number', 'Not a Nepali mobile number', 0
+    if not org or not sms_enabled() or not module_enabled('sms', org):
+        return 'unavailable', 'SMS isn’t available on this account', 0
     need = segments(text)
     with transaction.atomic():
         User.objects.select_for_update().filter(pk=org.pk).first()  # one sender at a time per organization
         if balance(org) < need:
             logger.info('SMS skipped for %s: not enough credits', org.email)
-            return False
+            return 'no_credits', 'Not enough SMS credits', 0
         entry = add_credits(org, -need, SmsCreditEntry.Kind.USAGE, note or f'SMS to {normalize(phone)}')
-    if send_sms(phone, text):
-        return True
+    result = send_sms(phone, text)
+    if result:
+        return 'sent', '', need
     entry.delete()  # not sent: refund
-    return False
+    return 'failed', getattr(result, 'reason', '') or 'The SMS provider didn’t accept it', 0

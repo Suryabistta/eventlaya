@@ -56,5 +56,6 @@ urlpatterns = [
     path('<uuid:pk>/guests/<uuid:ticket_id>/', guests.GuestUpdateView.as_view(), name='event_guest_update'),
     path('<uuid:pk>/arrivals/', guests.ArrivalsView.as_view(), name='event_arrivals'),
     path('<uuid:pk>/guest-messages/', guests.GuestMessagesView.as_view(), name='event_guest_messages'),
+    path('<uuid:pk>/guest-messages/<uuid:message_id>/deliveries/', guests.MessageDeliveriesView.as_view(), name='event_message_deliveries'),
     path('', include(router.urls)),
 ]

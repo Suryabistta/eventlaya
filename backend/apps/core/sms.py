@@ -24,19 +24,57 @@ def normalize(phone):
     return digits if re.fullmatch(r'9[678]\d{8}', digits) else None
 
 
+class SmsResult:
+    """What happened to one SMS. Truthy when the provider accepted it; `reason` says why not."""
+    __slots__ = ('ok', 'reason')
+
+    def __init__(self, ok, reason=''):
+        self.ok, self.reason = ok, reason
+
+    def __bool__(self):
+        return self.ok
+
+    def __repr__(self):
+        return f'SmsResult({self.ok}, {self.reason!r})'
+
+
+def provider_reply(status_code, body):
+    """Read an Aakash v3 reply. It can answer HTTP 200 and still refuse in the body:
+    {"error": true, "message": "Not enough balance."}, or {"error": false, "data": {"valid": [], "invalid": [...]}}."""
+    if status_code >= 400:
+        msg = body.get('message') if isinstance(body, dict) else ''
+        return SmsResult(False, (msg or f'Provider error (HTTP {status_code})')[:200])
+    if not isinstance(body, dict):
+        return SmsResult(False, 'Unexpected reply from the SMS provider')
+    if body.get('error'):
+        return SmsResult(False, (body.get('message') or 'The SMS provider refused it')[:200])
+    data = body.get('data')
+    if isinstance(data, dict) and 'valid' in data and not data.get('valid'):
+        return SmsResult(False, 'The SMS provider rejected the number')
+    return SmsResult(True)
+
+
 def send_sms(phone, text):
+    """Send one SMS. Returns an SmsResult (truthy when sent). Never raises."""
     to = normalize(phone)
     if not to:
-        return False
+        return SmsResult(False, 'Not a Nepali mobile number')
     if not sms_enabled():
         logger.info('SMS not sent (no AAKASH_SMS_TOKEN): %s', to)
-        return False
+        return SmsResult(False, 'SMS sending isn’t connected')
     try:
         r = requests.post(AAKASH_URL, data={'auth_token': settings.AAKASH_SMS_TOKEN, 'to': to, 'text': text[:600]}, timeout=10)
-        return r.status_code == 200
     except requests.RequestException as e:
         logger.warning('SMS to %s failed: %s', to, e)
-        return False
+        return SmsResult(False, 'Could not reach the SMS provider')
+    try:
+        body = r.json()
+    except ValueError:
+        body = None
+    result = provider_reply(r.status_code, body)
+    if not result:
+        logger.warning('SMS to %s refused: %s', to, result.reason)
+    return result
 
 
 def send_application_sms(response, event):
