@@ -7,6 +7,7 @@ POST /api/platform/sms/requests/<id>/approve/      superadmin: {credits?, note?}
 POST /api/platform/sms/requests/<id>/decline/      superadmin: {note} with a reason
 GET  /api/platform/sms/orgs/<org id>/              superadmin: an organization's balance and history
 POST /api/platform/sms/orgs/<org id>/              superadmin: {credits, note} add (or take back, negative) credits
+GET  /api/platform/sms/report/?days=30             superadmin: SMS sent / failed and credits used, per organization
 """
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -137,3 +138,35 @@ class OrgSmsView(APIView):
         kind = SmsCreditEntry.Kind.TOP_UP if credits > 0 else SmsCreditEntry.Kind.ADJUSTMENT
         add_credits(org, credits, kind, (request.data.get('note') or '').strip() or 'Added by Eventlaya', request.user)
         return Response(_summary(org, history=100), status=status.HTTP_201_CREATED)
+
+
+class SmsReportView(APIView):
+    """How SMS went across the platform: announcement deliveries by result, credits used (all SMS, contests too),
+    per organization, and the most common failure reasons."""
+    permission_classes = [IsSuperadmin]
+
+    def get(self, request):
+        from datetime import timedelta
+        from django.db.models import Count, Q, Sum
+        from apps.events.models import MessageDelivery
+        days = _whole(request.query_params.get('days') or 30, 1, 365) or 30
+        since = timezone.now() - timedelta(days=days)
+        rows = MessageDelivery.objects.filter(created_at__gte=since, channel='sms')
+        S = MessageDelivery.Status
+        counted = {st: Count('id', filter=Q(status=st)) for st in (S.SENT, S.FAILED, S.NO_CREDITS, S.NO_NUMBER)}
+        per_org = {r['message__event__organizer']: r for r in rows.values('message__event__organizer').annotate(**counted)}
+        used = {r['organization']: -(r['s'] or 0) for r in SmsCreditEntry.objects.filter(
+            created_at__gte=since, kind=SmsCreditEntry.Kind.USAGE).values('organization').annotate(s=Sum('credits'))}
+        orgs = User.objects.filter(pk__in=set(per_org) | set(used))
+        by_org = []
+        for o in orgs:
+            r = per_org.get(o.pk, {})
+            by_org.append({'organization_id': str(o.pk), 'organization_name': display_name(o), 'organization_email': o.email,
+                           'sent': r.get(S.SENT, 0), 'failed': r.get(S.FAILED, 0), 'no_credits': r.get(S.NO_CREDITS, 0),
+                           'no_number': r.get(S.NO_NUMBER, 0), 'credits_used': used.get(o.pk, 0), 'balance': balance(o)})
+        by_org.sort(key=lambda x: (-x['credits_used'], -x['sent']))
+        totals = rows.aggregate(**counted)
+        totals['credits_used'] = sum(used.values())
+        reasons = (rows.filter(status=S.FAILED).exclude(reason='').values('reason').annotate(n=Count('id')).order_by('-n')[:8])
+        return Response({'days': days, 'totals': totals, 'organizations': by_org,
+                         'reasons': [{'reason': r['reason'], 'count': r['n']} for r in reasons]})

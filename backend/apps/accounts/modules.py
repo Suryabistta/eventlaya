@@ -89,6 +89,7 @@ PATH_MODULES = [
     (re.compile(r'^/api/events/[0-9a-f-]{36}/export-applications/'), 'applications'),
     (re.compile(r'^/api/events/[0-9a-f-]{36}/(guests|guest-messages|arrivals)/'), 'guest_management'),
     (re.compile(r'^/api/events/[0-9a-f-]{36}/announcements/'), 'sms'),
+    (re.compile(r'^/api/events/announcement-templates/'), 'sms'),
     (re.compile(r'^/api/events/'), 'events'),
     (re.compile(r'^/api/forms/events/[^/]+/register/'), 'events'),  # attendee registration belongs to events
     (re.compile(r'^/api/forms/events/[^/]+/upload/'), 'events'),  # files for registration and application answers

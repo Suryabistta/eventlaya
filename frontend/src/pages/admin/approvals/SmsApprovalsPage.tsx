@@ -2,22 +2,22 @@ import React, { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Inbox, X } from 'lucide-react'
-import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Input, Modal, PageHeader, Skeleton, Textarea, useToast } from '@/components/ui'
+import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Input, Modal, PageHeader, Skeleton, StatTile, Textarea, useToast } from '@/components/ui'
 import { formatDate } from '@/lib/dates'
 import { fmtCredits, smsApi, type SmsRequest } from '@/lib/sms'
 import { billingApi } from '../billing/api'
 import { STATS_KEY } from '../api'
 import { PAGE, ReasonDialog, Segmented, countLabel } from '../shared'
 
-type View = 'pending' | 'approved' | 'declined'
+type View = 'pending' | 'approved' | 'declined' | 'report'
 
 /** Superadmin: SMS credit top-up requests (add once paid, or decline), and the SMS each plan includes per month. */
 export const SmsApprovalsPage: React.FC = () => {
   const [params, setParams] = useSearchParams()
-  const view = (['approved', 'declined'].includes(params.get('status') ?? '') ? params.get('status') : 'pending') as View
+  const view = (['approved', 'declined', 'report'].includes(params.get('status') ?? '') ? params.get('status') : 'pending') as View
   const qc = useQueryClient()
   const toast = useToast()
-  const list = useQuery({ queryKey: ['platform', 'sms-requests', view], queryFn: () => smsApi.requests(view) })
+  const list = useQuery({ queryKey: ['platform', 'sms-requests', view], queryFn: () => smsApi.requests(view), enabled: view !== 'report' })
   const pendingCount = useQuery({ queryKey: ['platform', 'sms-requests', 'pending'], queryFn: () => smsApi.requests('pending') }).data?.length
   const [approving, setApproving] = useState<SmsRequest | null>(null)
   const [declining, setDeclining] = useState<SmsRequest | null>(null)
@@ -40,9 +40,12 @@ export const SmsApprovalsPage: React.FC = () => {
           { value: 'pending', label: countLabel('Waiting for review', pendingCount) },
           { value: 'approved', label: 'Added' },
           { value: 'declined', label: 'Declined' },
+          { value: 'report', label: 'Delivery report' },
         ]}
       />
-      {list.isError ? (
+      {view === 'report' ? (
+        <SmsReportView />
+      ) : list.isError ? (
         <ErrorState message={(list.error as Error).message} onRetry={() => void list.refetch()} />
       ) : list.isLoading ? (
         <Skeleton className="h-40 rounded-2xl" />
@@ -91,7 +94,7 @@ export const SmsApprovalsPage: React.FC = () => {
           </ul>
         </Card>
       )}
-      <PlanSmsCard />
+      {view !== 'report' && <PlanSmsCard />}
       <ApproveDialog request={approving} onClose={() => setApproving(null)} onDone={refresh} />
       <ReasonDialog
         open={!!declining}
@@ -202,5 +205,86 @@ const PlanSmsCard: React.FC = () => {
         })}
       </ul>
     </Card>
+  )
+}
+
+/** SMS across the platform: sent and failed announcements, credits used (contests too), by organization. */
+const SmsReportView: React.FC = () => {
+  const [days, setDays] = useState(30)
+  const { data, isLoading, isError, error, refetch } = useQuery({ queryKey: ['platform', 'sms-report', days], queryFn: () => smsApi.report(days) })
+  if (isError) return <ErrorState message={(error as Error).message} onRetry={() => void refetch()} />
+  if (isLoading || !data) return <Skeleton className="h-40 rounded-2xl" />
+  const t = data.totals
+  const tried = t.sent + t.failed
+  return (
+    <div className="space-y-4">
+      <Segmented
+        label="Period"
+        value={String(days)}
+        onChange={(v) => setDays(Number(v))}
+        options={[
+          { value: '7', label: 'Last 7 days' },
+          { value: '30', label: 'Last 30 days' },
+          { value: '90', label: 'Last 90 days' },
+        ]}
+      />
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <StatTile label="Sent" value={fmtCredits(t.sent)} hint="Announcements and reminders" tone="success" />
+        <StatTile label="Failed" value={fmtCredits(t.failed)} hint={tried ? `${Math.round((t.failed / tried) * 100)}% of those tried` : undefined} tone={t.failed ? 'warning' : 'neutral'} />
+        <StatTile label="Skipped" value={fmtCredits(t.no_credits + t.no_number)} hint={`${fmtCredits(t.no_credits)} out of credits · ${fmtCredits(t.no_number)} no number`} />
+        <StatTile label="Credits used" value={fmtCredits(t.credits_used)} hint="All SMS, contests included" />
+      </div>
+      {data.reasons.length > 0 && (
+        <Card>
+          <CardHeader title="Why SMS failed" description="Most common reasons from the SMS provider." />
+          <ul className="divide-y divide-ink-100">
+            {data.reasons.map((r) => (
+              <li key={r.reason} className="flex items-center justify-between gap-3 px-5 py-2.5 text-sm">
+                <span className="text-ink-800">{r.reason}</span>
+                <span className="font-semibold tabular text-ink-900">{fmtCredits(r.count)}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+      <Card className="overflow-hidden">
+        <CardHeader title="By organization" description="Ordered by credits used." />
+        {data.organizations.length === 0 ? (
+          <EmptyState icon={<Inbox className="h-6 w-6" />} title="No SMS in this period" description="When organizers text attendees, applicants or contestants, it shows up here." />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-ink-50 text-xs text-ink-500">
+                <tr>
+                  <th scope="col" className="px-5 py-2.5 font-medium">Organization</th>
+                  <th scope="col" className="px-3 py-2.5 text-right font-medium">Sent</th>
+                  <th scope="col" className="px-3 py-2.5 text-right font-medium">Failed</th>
+                  <th scope="col" className="px-3 py-2.5 text-right font-medium">Skipped</th>
+                  <th scope="col" className="px-3 py-2.5 text-right font-medium">Credits used</th>
+                  <th scope="col" className="px-5 py-2.5 text-right font-medium">Balance</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-ink-100">
+                {data.organizations.map((o) => (
+                  <tr key={o.organization_id}>
+                    <td className="max-w-[260px] px-5 py-2.5">
+                      <Link to={`/admin/organizations/${o.organization_id}`} className="block truncate font-semibold text-ink-900 hover:text-brand-700 hover:underline">
+                        {o.organization_name}
+                      </Link>
+                      <p className="truncate text-xs text-ink-500">{o.organization_email}</p>
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular">{fmtCredits(o.sent)}</td>
+                    <td className={`px-3 py-2.5 text-right tabular ${o.failed ? 'font-semibold text-red-700' : ''}`}>{fmtCredits(o.failed)}</td>
+                    <td className="px-3 py-2.5 text-right tabular text-ink-600">{fmtCredits(o.no_credits + o.no_number)}</td>
+                    <td className="px-3 py-2.5 text-right font-semibold tabular">{fmtCredits(o.credits_used)}</td>
+                    <td className="px-5 py-2.5 text-right tabular">{fmtCredits(o.balance)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </div>
   )
 }

@@ -37,6 +37,23 @@ export interface MySms extends SmsSummary {
   packs: number[]
 }
 
+export interface SmsReport {
+  days: number
+  totals: { sent: number; failed: number; no_credits: number; no_number: number; credits_used: number }
+  organizations: {
+    organization_id: string
+    organization_name: string
+    organization_email: string
+    sent: number
+    failed: number
+    no_credits: number
+    no_number: number
+    credits_used: number
+    balance: number
+  }[]
+  reasons: { reason: string; count: number }[]
+}
+
 const json = (method: string, body: unknown) => ({ method, body: JSON.stringify(body) })
 
 export const smsApi = {
@@ -47,6 +64,7 @@ export const smsApi = {
   decline: (id: string, note: string) => request<SmsRequest>(`/platform/sms/requests/${id}/decline/`, json('POST', { note })),
   org: (orgId: string) => request<SmsSummary>(`/platform/sms/orgs/${orgId}/`),
   addToOrg: (orgId: string, credits: number, note: string) => request<SmsSummary>(`/platform/sms/orgs/${orgId}/`, json('POST', { credits, note })),
+  report: (days: number) => request<SmsReport>(`/platform/sms/report/?days=${days}`),
   setPlanSms: (code: string, sms_credits: number) => request<{ code: string; sms_credits: number }>(`/platform/billing/plans/${code}/sms/`, json('PATCH', { sms_credits })),
 }
 

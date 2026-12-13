@@ -914,6 +914,8 @@ class MessageDelivery(models.Model):
     name = models.CharField(max_length=200, blank=True)
     email = models.CharField(max_length=254, blank=True)
     phone = models.CharField(max_length=30, blank=True)
+    # This person's own SMS when the message has fill-ins ({name}, {pass_link}…); blank: the message's sms_text
+    text = models.TextField(blank=True)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.QUEUED, db_index=True)
     reason = models.CharField(max_length=255, blank=True)
     credits = models.PositiveIntegerField(default=0)
@@ -925,6 +927,27 @@ class MessageDelivery(models.Model):
     class Meta:
         ordering = ['created_at', 'name']
         indexes = [models.Index(fields=['message', 'status'])]
+
+
+class MessageTemplate(models.Model):
+    """An announcement the organizer saved to use again (module sms). Shown in the "Start from" list."""
+
+    class Kind(models.TextChoices):
+        ANY = 'any', 'Anyone'
+        GUESTS = 'guests', 'Attendees'
+        APPLICANTS = 'applicants', 'Applicants'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organizer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='message_templates')
+    name = models.CharField(max_length=80)
+    kind = models.CharField(max_length=12, choices=Kind.choices, default=Kind.ANY)
+    subject = models.CharField(max_length=150, blank=True)
+    body = models.TextField(max_length=3000)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['name']
 
 
 class EventFavourite(models.Model):

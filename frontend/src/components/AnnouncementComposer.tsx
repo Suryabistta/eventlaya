@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Mail, MessageSquareText, Send } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { BookmarkPlus, Mail, MessageSquareText, Send } from 'lucide-react'
 import { Button, Input, Modal, Select, Textarea, useToast } from '@/components/ui'
-import { announcementsApi, isUnicode, type Announcement, type AnnouncementQuote, type AnnouncementTo } from '@/lib/announcements'
+import { announcementsApi, FILL_INS, isUnicode, type Announcement, type AnnouncementQuote, type AnnouncementTo } from '@/lib/announcements'
 import { useCurrentEvent } from '@/lib/event-context'
 import { useModuleEnabled } from '@/lib/modules'
 import { cn } from '@/lib/utils'
@@ -59,19 +59,28 @@ export const AnnouncementComposer: React.FC<ComposerProps> = ({
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
   const [quote, setQuote] = useState<AnnouncementQuote | null>(null)
+  const [quoteError, setQuoteError] = useState('')
+  const [templateName, setTemplateName] = useState<string | null>(null)
+  const bodyRef = useRef<HTMLTextAreaElement>(null)
   const picked = Boolean(ids?.length)
+  const { data: saved = [] } = useQuery({ queryKey: ['announcement-templates'], queryFn: announcementsApi.templates })
 
   const draft = { to, audience, ids, subject: subject.trim(), body: body.trim(), email, sms }
   // Who it reaches and what the SMS costs (waits for typing to pause: the cost depends on the length)
   useEffect(() => {
     let live = true
     setQuote(null)
+    setQuoteError('')
     if (!email && !sms) return
     const timer = setTimeout(() => {
       announcementsApi
         .quote(eventId, { ...draft, body: draft.body || 'x' })
         .then((q) => live && setQuote(q))
-        .catch(() => live && setQuote({ people: 0, recipients: 0, sms_recipients: 0 }))
+        .catch((e: Error) => {
+          if (!live) return
+          setQuote({ people: 0, recipients: 0, sms_recipients: 0 })
+          setQuoteError(e.message)
+        })
     }, 400)
     return () => {
       live = false
@@ -80,10 +89,32 @@ export const AnnouncementComposer: React.FC<ComposerProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eventId, to, audience, ids?.join(','), email, sms, subject, body])
 
-  const smsText = `${eventTitle}: ${subject.trim() ? `${subject.trim()}. ` : ''}${body.trim()}`.replace(/\n/g, ' ').slice(0, 450)
+  const typed = `${eventTitle}: ${subject.trim() ? `${subject.trim()}. ` : ''}${body.trim()}`.replace(/\n/g, ' ').slice(0, 450)
+  // With fill-ins, show one real person's SMS (from the quote) so the length and cost are true
+  const smsText = body.trim() && quote?.sms_sample ? quote.sms_sample : typed
+  const hasFillIns = FILL_INS.some((f) => `${subject}${body}`.includes(f.key))
   const smsShort = sms && !!quote && (quote.sms_ready === false || (quote.sms_credits ?? 0) > (quote.sms_balance ?? 0))
   const reach = quote ? Math.max(email ? quote.recipients : 0, sms ? quote.sms_recipients : 0) : 0
-  const canSend = (email || sms) && body.trim() && (!email || subject.trim()) && !!quote && reach > 0 && !smsShort
+  const canSend = (email || sms) && body.trim() && (!email || subject.trim()) && !!quote && reach > 0 && !smsShort && !quoteError
+
+  const insert = (key: string) => {
+    const el = bodyRef.current
+    const at = el ? el.selectionStart : body.length
+    setBody((b) => b.slice(0, at) + key + b.slice(at))
+    requestAnimationFrame(() => {
+      el?.focus()
+      el?.setSelectionRange(at + key.length, at + key.length)
+    })
+  }
+  const saveTemplate = useMutation({
+    mutationFn: () => announcementsApi.saveTemplate({ name: templateName!.trim(), kind: to, subject: subject.trim(), body: body.trim() }),
+    onSuccess: (t) => {
+      void qc.invalidateQueries({ queryKey: ['announcement-templates'] })
+      setTemplateName(null)
+      toast.success(`Saved “${t.name}”`, 'Find it under “Start from” next time.')
+    },
+    onError: (e: Error) => toast.error('Couldn’t save the template', e.message),
+  })
 
   const send = useMutation({
     mutationFn: () => announcementsApi.send(eventId, draft),
@@ -100,6 +131,7 @@ export const AnnouncementComposer: React.FC<ComposerProps> = ({
   })
 
   const templates = to === 'applicants' ? APPLICANT_TEMPLATES : GUEST_TEMPLATES
+  const mine = saved.filter((t) => t.kind === 'any' || t.kind === to)
   const n = (x: number) => x.toLocaleString('en-IN')
 
   return (
@@ -177,7 +209,8 @@ export const AnnouncementComposer: React.FC<ComposerProps> = ({
           label="Start from"
           value=""
           onChange={(e) => {
-            const t = templates.find((x) => x.label === e.target.value)
+            const v = e.target.value
+            const t = v.startsWith('mine:') ? mine.find((x) => x.id === v.slice(5)) : templates.find((x) => x.label === v)
             if (t) {
               setSubject(t.subject)
               setBody(t.body)
@@ -185,12 +218,26 @@ export const AnnouncementComposer: React.FC<ComposerProps> = ({
           }}
         >
           <option value="">Write my own</option>
-          {templates.map((t) => (
-            <option key={t.label}>{t.label}</option>
-          ))}
+          {mine.length > 0 && (
+            <optgroup label="Your templates">
+              {mine.map((t) => (
+                <option key={t.id} value={`mine:${t.id}`}>
+                  {t.name}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          <optgroup label="Examples">
+            {templates.map((t) => (
+              <option key={t.label} value={t.label}>
+                {t.label}
+              </option>
+            ))}
+          </optgroup>
         </Select>
         {email && <Input label="Subject" required maxLength={150} value={subject} onChange={(e) => setSubject(e.target.value)} />}
         <Textarea
+          ref={bodyRef}
           label="Message"
           required
           rows={sms && !email ? 3 : 5}
@@ -199,6 +246,46 @@ export const AnnouncementComposer: React.FC<ComposerProps> = ({
           onChange={(e) => setBody(e.target.value)}
           hint={email ? 'Emails start with “Namaste <name>,” and end with the event link.' : undefined}
         />
+        <div className="-mt-2 flex flex-wrap items-center gap-1.5">
+          <span className="text-xs text-ink-500">Add for each person:</span>
+          {/* No links in SMS: they must be verified with the SMS provider first, so the pass link is email-only */}
+          {FILL_INS.filter((f) => (f.for === 'any' || f.for === to) && !(sms && f.key === '{pass_link}')).map((f) => (
+            <button
+              key={f.key}
+              type="button"
+              onClick={() => insert(f.key)}
+              className="rounded-full border border-ink-200 px-2.5 py-0.5 text-xs font-medium text-ink-700 hover:border-brand-400 hover:text-brand-700"
+              title={`Adds ${f.key}`}
+            >
+              + {f.label}
+            </button>
+          ))}
+          <span className="ml-auto">
+            {templateName === null ? (
+              <button
+                type="button"
+                disabled={!body.trim()}
+                onClick={() => setTemplateName(subject.trim() || '')}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:underline disabled:text-ink-300 disabled:no-underline"
+              >
+                <BookmarkPlus className="h-3.5 w-3.5" aria-hidden />
+                Save as template
+              </button>
+            ) : null}
+          </span>
+        </div>
+        {templateName !== null && (
+          <div className="flex items-end gap-2 rounded-xl border border-ink-200 p-3">
+            <Input label="Template name" className="flex-1" maxLength={80} autoFocus value={templateName} onChange={(e) => setTemplateName(e.target.value)} />
+            <Button variant="secondary" onClick={() => setTemplateName(null)}>
+              Cancel
+            </Button>
+            <Button loading={saveTemplate.isPending} disabled={!templateName.trim()} onClick={() => saveTemplate.mutate()}>
+              Save
+            </Button>
+          </div>
+        )}
+        {quoteError && <p className="text-sm text-red-700">{quoteError}</p>}
 
         {sms && (
           <div className="rounded-xl border border-ink-200 bg-ink-50 p-3 text-sm">
@@ -208,11 +295,12 @@ export const AnnouncementComposer: React.FC<ComposerProps> = ({
               {smsText.length} characters
               {quote?.sms_segments ? ` · ${quote.sms_segments} SMS each` : ''}
               {isUnicode(smsText) && ' · Nepali text fits 70 characters per SMS, so it uses about twice the credits'}
+              {hasFillIns && ' · Shown for one person; names and links make each one a little different'}
             </p>
           </div>
         )}
 
-        <Summary quote={quote} email={email} sms={sms} />
+        {!quoteError && <Summary quote={quote} email={email} sms={sms} />}
       </div>
     </Modal>
   )

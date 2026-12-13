@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Mail, Megaphone, MessageSquareText, Plus, RotateCw } from 'lucide-react'
+import { BookmarkPlus, Mail, Megaphone, MessageSquareText, Plus, RotateCw, Trash2 } from 'lucide-react'
 import { Badge, Button, Card, CardHeader, EmptyState, ErrorState, Modal, PageHeader, Skeleton, useToast } from '@/components/ui'
 import { AnnouncementComposer } from '@/components/AnnouncementComposer'
 import { announcementsApi, audienceLabel, DELIVERY, isInFlight, RESENDABLE, type Announcement, type DeliveryStatus } from '@/lib/announcements'
@@ -82,7 +82,7 @@ export const AnnouncementsPage: React.FC = () => {
                       <p className="truncate font-semibold text-ink-900">{m.subject || m.body}</p>
                       <p className="truncate text-xs text-ink-500">
                         {audienceLabel(m.kind, m.audience, types)} · {when(m.created_at)}
-                        {m.sent_by && ` · ${m.sent_by}`}
+                        {m.automatic ? ' · Automatic reminder' : m.sent_by ? ` · ${m.sent_by}` : ''}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -102,6 +102,8 @@ export const AnnouncementsPage: React.FC = () => {
         </Card>
       )}
 
+      {ev && <TemplatesCard />}
+
       {composing && ev && (
         <AnnouncementComposer
           eventId={ev.id}
@@ -115,6 +117,52 @@ export const AnnouncementsPage: React.FC = () => {
       )}
       {open && ev && <DeliveriesModal eventId={ev.id} message={open} onClose={() => setOpenId(null)} />}
     </div>
+  )
+}
+
+/** The organizer's saved announcements (for all their events). Saved from the "New announcement" form. */
+const TemplatesCard: React.FC = () => {
+  const toast = useToast()
+  const qc = useQueryClient()
+  const { data = [] } = useQuery({ queryKey: ['announcement-templates'], queryFn: announcementsApi.templates })
+  const remove = useMutation({
+    mutationFn: (id: string) => announcementsApi.deleteTemplate(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['announcement-templates'] })
+      toast.success('Template deleted')
+    },
+    onError: (e: Error) => toast.error('Couldn’t delete it', e.message),
+  })
+  const forWho = { any: 'Anyone', guests: 'Attendees', applicants: 'Applicants' } as const
+  return (
+    <Card className="overflow-hidden">
+      <CardHeader title="Your templates" description="Messages you saved to send again, for any of your events. Save one from the New announcement form." />
+      {data.length === 0 ? (
+        <EmptyState icon={<BookmarkPlus className="h-6 w-6" />} title="No templates yet" description="Write an announcement, then choose “Save as template”. Fill-ins like {name} and {pass_link} are kept." />
+      ) : (
+        <ul className="divide-y divide-ink-100">
+          {data.map((t) => (
+            <li key={t.id} className="flex items-start gap-3 px-5 py-3">
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-semibold text-ink-900">
+                  {t.name} <span className="ml-1 text-xs font-normal text-ink-500">{forWho[t.kind]}</span>
+                </p>
+                <p className="line-clamp-2 text-sm text-ink-600">{t.subject ? `${t.subject}. ` : ''}{t.body}</p>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={`Delete ${t.name}`}
+                loading={remove.isPending && remove.variables === t.id}
+                onClick={() => window.confirm(`Delete the template “${t.name}”?`) && remove.mutate(t.id)}
+              >
+                <Trash2 className="h-4 w-4 text-ink-500" aria-hidden />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
   )
 }
 
@@ -198,7 +246,7 @@ const DeliveriesModal: React.FC<{ eventId: string; message: Announcement; onClos
       onClose={onClose}
       size="xl"
       title={m.subject || 'Announcement'}
-      description={`${audienceLabel(m.kind, m.audience)} · ${when(m.created_at)}${m.sent_by ? ` · ${m.sent_by}` : ''}`}
+      description={`${audienceLabel(m.kind, m.audience)} · ${when(m.created_at)}${m.automatic ? ' · Automatic reminder' : m.sent_by ? ` · ${m.sent_by}` : ''}`}
       footer={
         <>
           {resendable.length > 0 && (

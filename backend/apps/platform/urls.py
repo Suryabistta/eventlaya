@@ -64,5 +64,6 @@ urlpatterns = [
     path('sms/requests/<uuid:pk>/approve/', sms.SmsRequestReviewView.as_view(decision='approve'), name='platform_sms_approve'),
     path('sms/requests/<uuid:pk>/decline/', sms.SmsRequestReviewView.as_view(decision='decline'), name='platform_sms_decline'),
     path('sms/orgs/<uuid:org_id>/', sms.OrgSmsView.as_view(), name='platform_sms_org'),
+    path('sms/report/', sms.SmsReportView.as_view(), name='platform_sms_report'),
     path('', include(router.urls)),
 ]

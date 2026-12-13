@@ -8,6 +8,7 @@ GET   /api/events/<id>/guest-messages/<msg id>/deliveries/?status=   who was tex
 Arrival alerts (`notify_arrival`) and reminders (`send_due_reminders`) run from the gate scan and a scheduled job.
 """
 import logging
+import re
 from datetime import timedelta
 
 from django.core.mail import get_connection, EmailMultiAlternatives
@@ -127,7 +128,7 @@ def _recipients(tickets):
 BACKGROUND_OVER = 20
 
 
-def send_to_guests(event, subject, body, recipients, background=False):
+def send_to_guests(event, subject, body, recipients, background=False, people=None):
     """Email each recipient (one connection), plus app push to those with the app. Returns how many emails went out.
 
     background=True (from a request): bigger sends run in a thread, because emails are paced to the provider's
@@ -138,15 +139,16 @@ def send_to_guests(event, subject, body, recipients, background=False):
 
         def run():
             try:
-                _send_to_guests(event, subject, body, recipients)
+                _send_to_guests(event, subject, body, recipients, people)
             finally:
                 db_connection.close()  # this thread's own DB connection
         threading.Thread(target=run, daemon=True, name=f'guest-mail-{event.id}').start()
         return len(recipients)
-    return _send_to_guests(event, subject, body, recipients)
+    return _send_to_guests(event, subject, body, recipients, people)
 
 
-def _send_to_guests(event, subject, body, recipients):
+def _send_to_guests(event, subject, body, recipients, people=None):
+    """people: {email: Person} to fill in {name}, {pass_link}… for each recipient (Announcements)."""
     from apps.core.email import event_url, from_email
     from apps.core.email_layout import brand_for, render
     brand = brand_for(event)
@@ -154,9 +156,11 @@ def _send_to_guests(event, subject, body, recipients):
     connection = get_connection(fail_silently=True)
     messages = []
     for email, (name, _) in recipients.items():
-        text, html = render(brand=brand, title=subject, preheader=body[:120], name=name, paragraphs=[body],
+        person = (people or {}).get(email)
+        subj, text_ = (fill(subject, person, event), fill(body, person, event)) if person else (subject, body)
+        text, html = render(brand=brand, title=subj, preheader=text_[:120], name=name, paragraphs=[text_],
                             details=[('Event', event.title)], button=('Event page', event_url(event)))
-        msg = EmailMultiAlternatives(subject=f'{subject} · {event.title}', body=text, from_email=from_email(event), to=[email],
+        msg = EmailMultiAlternatives(subject=f'{subj} · {event.title}', body=text, from_email=from_email(event), to=[email],
                                      connection=connection, reply_to=[brand.reply_to] if brand.reply_to else None)
         msg.attach_alternative(html, 'text/html')
         messages.append(msg)
@@ -201,7 +205,7 @@ class GuestMessagesView(APIView):
         audience = (request.data.get('audience') or 'all').strip()[:80]
         if not subject or not body:
             return Response({'error': 'Write a subject and a message.'}, status=status.HTTP_400_BAD_REQUEST)
-        if event.guest_messages.filter(created_at__gte=timezone.now() - timedelta(hours=1)).count() >= MESSAGES_PER_HOUR:
+        if event.guest_messages.filter(created_at__gte=timezone.now() - timedelta(hours=1), sent_by__isnull=False).count() >= MESSAGES_PER_HOUR:
             return Response({'error': f'You can send {MESSAGES_PER_HOUR} messages an hour. Try again a little later.'},
                             status=status.HTTP_429_TOO_MANY_REQUESTS)
         tickets = audience_tickets(event, audience)
@@ -210,6 +214,8 @@ class GuestMessagesView(APIView):
             return Response({'error': 'No guests match who you chose.'}, status=status.HTTP_400_BAD_REQUEST)
         # Also by SMS: the subject and message as one text, paid from the organizer's SMS credits
         sms, phones, need = bool(request.data.get('sms')), [], 0
+        if sms and sms_link_error(f'{subject} {body}'):
+            return Response({'error': sms_link_error(f'{subject} {body}')}, status=status.HTTP_400_BAD_REQUEST)
         if sms:
             from apps.accounts.modules import module_enabled
             from apps.core.sms import sms_enabled
@@ -254,22 +260,6 @@ def sms_cost(event, phones, text):
     return len(phones) * segments(sms_text(event, text))
 
 
-def send_sms_to_guests(event, phones, text):
-    """Text each phone on the organizer's credits, after the request (one provider call per number). Stops quietly
-    when credits run out."""
-    import threading
-    from django.db import transaction
-    from apps.platform.sms_credits import send_paid_sms
-    body = sms_text(event, text)
-
-    def run():
-        for p in phones:
-            send_paid_sms(event.organizer, p, body, f'{event.title}: guest SMS')
-
-    from django.conf import settings
-    transaction.on_commit(run if getattr(settings, 'SMS_SYNC', False) else lambda: threading.Thread(target=run, daemon=True).start())
-
-
 DELIVERY_STATUSES = [c for c, _ in MessageDelivery.Status.choices]
 
 
@@ -305,14 +295,65 @@ class Person:
         return cls(r.submitter_name, r.submitter_email, r.submitter_phone, response=r)
 
 
+def _first(name):
+    return (name or '').strip().split(' ')[0] if (name or '').strip() else 'there'
+
+
+def _pass_link(p, e):
+    from apps.core.email import pass_url
+    return pass_url(p.ticket) if p.ticket else ''
+
+
+# Fill-ins an organizer can put in an announcement; each person gets their own. Unknown {words} stay as typed.
+PLACEHOLDERS = {
+    '{name}': lambda p, e: _first(p.name),
+    '{full_name}': lambda p, e: p.name or 'there',
+    '{event}': lambda p, e: e.title,
+    '{ticket_no}': lambda p, e: p.ticket.ticket_number if p.ticket else '',
+    '{pass_link}': _pass_link,
+    '{app_no}': lambda p, e: p.response.number if p.response else '',
+}
+GUEST_ONLY = ('{ticket_no}', '{pass_link}')
+APPLICANT_ONLY = ('{app_no}',)
+
+
+def fill(text, person, event):
+    """The text with {name}, {pass_link}… filled in for one person."""
+    if not text or '{' not in text or person is None:
+        return text
+    for key, value in PLACEHOLDERS.items():
+        if key in text:
+            text = text.replace(key, value(person, event) or '')
+    return text
+
+
+LINK = re.compile(r'(https?://|www\.|\b[\w-]+\.(com|np|org|net|info|io|app|me|co)\b|\{pass_link\})', re.I)
+
+
+def sms_link_error(text):
+    """Links in SMS must be verified with the SMS provider first (they get filtered otherwise), so SMS carry none.
+    Returns the error to show, or ''."""
+    if text and LINK.search(text):
+        return 'Links can’t go in an SMS. Take the link out, or send it by email only.'
+    return ''
+
+
+def personal(text):
+    return any(k in (text or '') for k in PLACEHOLDERS)
+
+
 def queue_sms(message, people):
     """One queued row per phone number (texted once even when it is on several tickets), and a `no_number` row for
     each person (by email) with no usable Nepali mobile. `people`: Person objects or tickets. Returns phones queued."""
     from apps.core.sms import normalize
     rows, phones, covered, missing = [], set(), set(), {}
 
+    per_person = personal(message.sms_text)
+
     def row(p, **extra):
-        return MessageDelivery(message=message, ticket=p.ticket, response=p.response, name=p.name[:200], email=p.email[:254], **extra)
+        text = fill(message.sms_text, p, message.event)[:600] if per_person else ''
+        return MessageDelivery(message=message, ticket=p.ticket, response=p.response, name=p.name[:200], email=p.email[:254],
+                               text=text, **extra)
 
     for p in people:
         p = p if isinstance(p, Person) else Person.of_ticket(p)
@@ -359,7 +400,7 @@ def deliver_sms(message_id):
                 status=S.SENDING, attempts=F('attempts') + 1, updated_at=timezone.now()):
             continue  # another worker took it
         try:
-            result, reason, used = paid_sms(org, row.phone, message.sms_text, note)
+            result, reason, used = paid_sms(org, row.phone, row.text or message.sms_text, note)
         except Exception as e:  # one bad row must not stop the rest
             logger.warning('Guest SMS %s failed: %s', row.pk, e)
             result, reason, used = 'failed', 'Something went wrong while sending', 0
@@ -412,6 +453,21 @@ class MessageDeliveriesView(APIView):
         })
 
 
+def record_reminder(event, subject, body, recipients, tickets, sms=''):
+    """An automatic reminder goes in the message history (sent_by empty), and its SMS (when turned on) are queued
+    like an announcement, so the organizer sees who got them and can resend the failed ones."""
+    from apps.accounts.modules import module_enabled
+    from apps.core.sms import sms_enabled
+    texting = bool(sms) and module_enabled('sms', event.organizer) and sms_enabled()
+    msg = GuestMessage.objects.create(event=event, subject=subject[:150], body=body, audience='all', by_email=True,
+                                      recipients=len(recipients), sms_text=sms_text(event, sms) if texting else '')
+    if texting:
+        msg.sms_recipients = queue_sms(msg, tickets)
+        msg.save(update_fields=['sms_recipients'])
+        start_delivery(msg)
+    return msg
+
+
 def send_due_reminders(now=None):
     """Reminder emails for events starting tomorrow (sent ~24 h before) and soon (~2 h before). Each goes out once.
     Run by `manage.py send_event_reminders` every 10 minutes."""
@@ -440,10 +496,11 @@ def send_due_reminders(now=None):
             body = (f'{event.title} is on {when} at {event.location}.\n\n'
                     + ('Your registration is confirmed; no ticket is needed.' if event.registration_only
                        else 'Have your QR pass ready at the gate (it is in your email and on the Eventlaya app).'))
-            tickets = audience_tickets(event, 'all')
-            sent += send_to_guests(event, f'{label}: {event.title}', body, _recipients(tickets))
-            if event.reminders_sms:
-                send_sms_to_guests(event, guest_phones(tickets), f'{label.lower()} {when}, {event.location}.')
+            tickets = list(audience_tickets(event, 'all'))
+            recipients = _recipients(tickets)
+            sent += send_to_guests(event, f'{label}: {event.title}', body, recipients)
+            record_reminder(event, f'{label}: {event.title}', body, recipients, tickets,
+                            f'{label.lower()} {when}, {event.location}.' if event.reminders_sms else '')
             setattr(event, field, now)
             event.save(update_fields=[field])
     return sent

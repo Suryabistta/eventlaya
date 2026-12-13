@@ -7,6 +7,10 @@ POST /api/events/<id>/announcements/                          {to, audience, ids
         pending | accepted | rejected. ids: tickets / applications picked by hand (then audience is "selected").
         dry_run: who it would reach and what the SMS costs, nothing sent.
 GET  /api/events/<id>/announcements/<msg>/deliveries/?status=  each person's SMS result
+GET/POST /api/events/announcement-templates/                  the organizer's saved announcements {name, kind, subject, body}
+PATCH/DELETE /api/events/announcement-templates/<id>/
+Fill-ins: {name} {full_name} {event}; attendees {ticket_no}, {pass_link} (email only); applicants {app_no}.
+SMS never carry links (they must be verified with the SMS provider first): a link or {pass_link} with SMS is refused.
 POST /api/events/<id>/announcements/<msg>/resend/              {ids?, dry_run?} text the failed ones again (failed and
         not-enough-credits rows; `ids` to pick some). People without a number can't be resent.
 """
@@ -19,9 +23,9 @@ from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .guests import (DELIVERY_STATUSES, Person, _event_or_error, audience_tickets, empty_counts, queue_sms, send_to_guests,
-                     sms_counts, sms_text, start_delivery)
-from .models import GuestMessage, MessageDelivery
+from .guests import (APPLICANT_ONLY, DELIVERY_STATUSES, GUEST_ONLY, PLACEHOLDERS, Person, _event_or_error, audience_tickets,
+                     empty_counts, fill, queue_sms, send_to_guests, sms_counts, sms_link_error, sms_text, start_delivery)
+from .models import GuestMessage, MessageDelivery, MessageTemplate
 
 BULK_PER_HOUR = 5        # announcements to a whole group, per event
 PICKED_PER_HOUR = 30     # to people picked by hand (one person's SMS, a few selected rows)
@@ -88,6 +92,7 @@ def message_dict(m, counts):
         'by_email': m.by_email, 'recipients': m.recipients, 'sms_recipients': m.sms_recipients, 'sms_text': m.sms_text,
         'sms': counts.get(m.id, empty_counts()),
         'sent_by': (m.sent_by.get_full_name() or m.sent_by.email) if m.sent_by_id else '', 'created_at': m.created_at,
+        'automatic': not m.sent_by_id,  # an event reminder Eventlaya sent by itself
     }
 
 
@@ -126,20 +131,34 @@ class AnnouncementsView(APIView):
         dry = bool(d.get('dry_run'))
         if not dry and (not body or (by_email and not subject)):
             return _err('Write a subject and a message.' if by_email else 'Write the message.')
+        if by_sms and sms_link_error(f'{subject} {body}'):
+            return _err(sms_link_error(f'{subject} {body}'))
+        wrong = [k for k in (APPLICANT_ONLY if to == GuestMessage.Kind.GUESTS else GUEST_ONLY) if k in subject + body]
+        if wrong:
+            return _err(f'{", ".join(wrong)} only works for {"applicants" if to == GuestMessage.Kind.GUESTS else "attendees"}. '
+                        'Take it out of the message.')
 
         people = people_for(event, to, audience, ids)
         emails = email_recipients(people) if by_email else {}
         from apps.core.sms import normalize
-        phones = {normalize(p.phone) for p in people} - {None} if by_sms else set()
         text = sms_text(event, f'{subject}. {body}' if subject else body) if by_sms else ''
+        # One SMS per number; with fill-ins each person's text (and cost) is their own
+        texted = {}
+        for p in people if by_sms else []:
+            phone = normalize(p.phone)
+            if phone and phone not in texted:
+                texted[phone] = fill(text, p, event)[:600]
+        phones = set(texted)
         quote = {'people': len(people), 'recipients': len(emails), 'sms_recipients': len(phones)}
         if by_sms:
             from apps.core.sms import sms_enabled
             if not module_enabled('sms', event.organizer):
                 return _err('SMS isn’t available on your account.', status.HTTP_403_FORBIDDEN)
-            per = segments(text) if text else 1
-            quote.update(sms_segments=per, sms_credits=len(phones) * per, sms_balance=balance(event.organizer),
-                         sms_ready=sms_enabled(), sms_no_number=len(people) - len([p for p in people if normalize(p.phone)]))
+            costs = [segments(t) for t in texted.values()] or [segments(text) if text else 1]
+            sample = next(iter(texted.values()), text)
+            quote.update(sms_segments=max(costs), sms_credits=sum(costs) if texted else 0, sms_balance=balance(event.organizer),
+                         sms_ready=sms_enabled(), sms_no_number=len(people) - len([p for p in people if normalize(p.phone)]),
+                         sms_sample=sample, sms_sample_length=len(sample))
         if dry:
             return Response(quote)
         if not people or (not emails and not phones):
@@ -152,7 +171,7 @@ class AnnouncementsView(APIView):
                 return _err(f'This needs {quote["sms_credits"]:,} SMS credits and you have {quote["sms_balance"]:,}. '
                             'Request more in Plan & billing.')
         since = timezone.now() - timedelta(hours=1)
-        recent = event.guest_messages.filter(created_at__gte=since)
+        recent = event.guest_messages.filter(created_at__gte=since, sent_by__isnull=False)  # reminders don't count
         if ids and recent.filter(audience='selected').count() >= PICKED_PER_HOUR:
             return _err(f'You can send {PICKED_PER_HOUR} messages to picked people an hour. Try again a little later.',
                         status.HTTP_429_TOO_MANY_REQUESTS)
@@ -168,7 +187,10 @@ class AnnouncementsView(APIView):
                 queue_sms(msg, people)
                 start_delivery(msg)
         if emails:
-            send_to_guests(event, msg.subject, body, emails, background=True)
+            by_email_person = {}
+            for p in people:
+                by_email_person.setdefault(p.email, p)
+            send_to_guests(event, msg.subject, body, emails, background=True, people=by_email_person)
         return Response(message_dict(msg, sms_counts([msg.id])), status=status.HTTP_201_CREATED)
 
 
@@ -216,7 +238,8 @@ class AnnouncementResendView(APIView):
         if ids:
             rows = rows.filter(pk__in=ids)
         count = rows.count()
-        need, have = count * segments(msg.sms_text), balance(msg.event.organizer)
+        need = sum(segments(t or msg.sms_text) for t in rows.values_list('text', flat=True))
+        have = balance(msg.event.organizer)
         if request.data.get('dry_run'):
             return Response({'count': count, 'sms_credits': need, 'sms_balance': have})
         if not count:
@@ -229,3 +252,80 @@ class AnnouncementResendView(APIView):
         queued = rows.update(status=MessageDelivery.Status.QUEUED, reason='', updated_at=timezone.now())
         start_delivery(msg)
         return Response({'queued': queued, 'sms_credits': need}, status=status.HTTP_202_ACCEPTED)
+
+
+TEMPLATES_MAX = 50
+
+
+def template_dict(t):
+    return {'id': str(t.id), 'name': t.name, 'kind': t.kind, 'subject': t.subject, 'body': t.body, 'updated_at': t.updated_at}
+
+
+def _template_fields(data, partial=False):
+    out = {}
+    if not partial or 'name' in data:
+        name = (data.get('name') or '').strip()[:80]
+        if not name:
+            return None, _err('Give the template a name.')
+        out['name'] = name
+    if not partial or 'body' in data:
+        body = (data.get('body') or '').strip()[:3000]
+        if not body:
+            return None, _err('Write the message.')
+        out['body'] = body
+    if 'subject' in data or not partial:
+        out['subject'] = (data.get('subject') or '').strip()[:150]
+    if 'kind' in data or not partial:
+        kind = data.get('kind') or MessageTemplate.Kind.ANY
+        if kind not in MessageTemplate.Kind.values:
+            return None, _err('Choose who the template is for.')
+        out['kind'] = kind
+    return out, None
+
+
+def _organizer(request):
+    from apps.platform.billing import ORG_ROLES
+    if request.user.role not in ORG_ROLES:
+        return _err('Only event organizers have templates.', status.HTTP_403_FORBIDDEN)
+    return None
+
+
+class AnnouncementTemplatesView(APIView):
+    """The organizer's saved announcements, for every event they run."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        err = _organizer(request)
+        if err:
+            return err
+        return Response([template_dict(t) for t in request.user.message_templates.all()])
+
+    def post(self, request):
+        err = _organizer(request)
+        if err:
+            return err
+        if request.user.message_templates.count() >= TEMPLATES_MAX:
+            return _err(f'You can keep {TEMPLATES_MAX} templates. Delete one you no longer use.')
+        fields, err = _template_fields(request.data)
+        if err:
+            return err
+        t = MessageTemplate.objects.create(organizer=request.user, **fields)
+        return Response(template_dict(t), status=status.HTTP_201_CREATED)
+
+
+class AnnouncementTemplateView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def patch(self, request, template_id):
+        t = get_object_or_404(MessageTemplate, pk=template_id, organizer=request.user)
+        fields, err = _template_fields(request.data, partial=True)
+        if err:
+            return err
+        for k, v in fields.items():
+            setattr(t, k, v)
+        t.save()
+        return Response(template_dict(t))
+
+    def delete(self, request, template_id):
+        get_object_or_404(MessageTemplate, pk=template_id, organizer=request.user).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
