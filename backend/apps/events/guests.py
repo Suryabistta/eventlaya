@@ -334,7 +334,8 @@ def sms_link_error(text):
     """Links in SMS must be verified with the SMS provider first (they get filtered otherwise), so SMS carry none.
     Returns the error to show, or ''."""
     if text and LINK.search(text):
-        return 'Links can’t go in an SMS. Take the link out, or send it by email only.'
+        return ('This SMS has a link. Links in SMS must first be verified by our SMS provider, and that takes time, so '
+                'SMS with links can’t be sent for now. Please take the link out, or send it by email instead.')
     return ''
 
 

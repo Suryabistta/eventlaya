@@ -214,7 +214,7 @@ export const MessageGuestsModal: React.FC<{ eventId: string; tags: string[]; tic
             label="Also send as SMS"
             hint={
               !sms
-                ? 'The subject and message as one text to each guest’s phone, using your SMS credits.'
+                ? 'The subject and message as one text to each guest’s phone, using your SMS credits. No links: our SMS provider has to verify links first, which takes time.'
                 : !smsQuote
                   ? 'Counting…'
                   : !smsQuote.ready

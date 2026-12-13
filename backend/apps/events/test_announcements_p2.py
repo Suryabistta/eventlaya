@@ -74,7 +74,7 @@ class AnnouncementP2Tests(APITestCase):
         for body in ['Pass: {pass_link}', 'See https://eventlaya.com/e/fest', 'Visit www.fest.np', 'Go to eventlaya.com']:
             r, send = self.post({'subject': 's', 'body': body, 'sms': True})
             self.assertEqual(r.status_code, 400, body)
-            self.assertIn('Links can’t go in an SMS', r.data['error'])
+            self.assertIn('must first be verified by our SMS provider', r.data['error'])
             send.assert_not_called()
         self.assertEqual(self.post({'subject': 's', 'body': 'Doors open at 5. See you!', 'sms': True})[0].status_code, 201)
         # The Attendees "Message guests" form too

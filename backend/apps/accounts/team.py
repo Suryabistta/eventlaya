@@ -13,7 +13,6 @@ import logging
 import secrets
 from datetime import timedelta
 
-from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import transaction
@@ -118,10 +117,6 @@ def find_staff_identity(email, phone):
 
 # ---- SMS ----
 
-def _site():
-    return (getattr(settings, 'FRONTEND_URL', '') or 'https://eventlaya.com').split('://')[-1].rstrip('/')
-
-
 def _org_name(owner):
     return ((owner.organization_name or owner.get_full_name() or 'Your organizer').strip())[:40]
 
@@ -153,7 +148,8 @@ def text_staff(user, owner, text):
 def send_invite_sms(user, owner, password):
     phone = normalize_mobile(user.phone)
     return bool(phone) and text_staff(user, owner, (
-        f'{_org_name(owner)} added you as event staff on Eventlaya. Sign in on the Eventlaya app or {_site()}/login '
+        # No link: links in SMS must be verified by the SMS provider first
+        f'{_org_name(owner)} added you as event staff on Eventlaya. Sign in on the Eventlaya app or website '
         f'with mobile {phone} and password {password}'
     ))
 
@@ -162,7 +158,7 @@ def send_password_sms(user, owner, password):
     phone = normalize_mobile(user.phone)
     return bool(phone) and text_staff(user, owner, (
         f'Your new Eventlaya staff password is {password}. Sign in with mobile {phone} on the Eventlaya app '
-        f'or {_site()}/login'
+        f'or website'
     ))
 
 

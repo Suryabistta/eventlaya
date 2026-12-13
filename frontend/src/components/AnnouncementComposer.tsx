@@ -295,7 +295,10 @@ export const AnnouncementComposer: React.FC<ComposerProps> = ({
               {smsText.length} characters
               {quote?.sms_segments ? ` · ${quote.sms_segments} SMS each` : ''}
               {isUnicode(smsText) && ' · Nepali text fits 70 characters per SMS, so it uses about twice the credits'}
-              {hasFillIns && ' · Shown for one person; names and links make each one a little different'}
+              {hasFillIns && ' · Shown for one person; names make each one a little different'}
+            </p>
+            <p className="mt-2 border-t border-ink-200 pt-2 text-xs text-ink-600">
+              Please don’t add links to SMS. Our SMS provider has to verify each link first, and that takes time, so SMS with links can’t be sent for now. Share links by email instead.
             </p>
           </div>
         )}

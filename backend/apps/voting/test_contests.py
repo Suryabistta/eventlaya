@@ -581,6 +581,24 @@ class ContestantSelfEditTests(ContestBase):
         self.assertEqual(send.call_count, 0)  # not twice
 
 
+    def test_sms_invite_has_no_link(self):
+        """Links in SMS must be verified by the SMS provider first: the SMS says where to find the page, the
+        email carries the links."""
+        from unittest import mock
+        from apps.events.guests import LINK
+        Poll.objects.filter(pk=self.poll.pk).update(status=Poll.Status.DRAFT, contestant_notify=Poll.Notify.BOTH)
+        Candidate.objects.filter(poll=self.poll).update(contact_email='c@x.com', contact_phone='9812345678')
+        self.as_(self.org)
+        with mock.patch('apps.core.email.send_simple_event_email') as email, \
+                mock.patch('apps.platform.sms_credits.send_paid_sms') as sms, self.captureOnCommitCallbacks(execute=True):
+            self.client.post(f'{API}{self.poll.id}/status/open/')
+        self.assertEqual(sms.call_count, 2)
+        text = sms.call_args[0][2]
+        self.assertIsNone(LINK.search(text), text)
+        self.assertIn('Your page link is in your email', text)
+        self.assertIn('/contestant/', email.call_args[0][4])  # the email still has the links
+
+
 class NotifyMeTests(ContestBase):
     def test_reminder_sent_once_when_voting_opens(self):
         from django.core import mail
@@ -600,6 +618,22 @@ class NotifyMeTests(ContestBase):
         self.assertEqual(ContestReminder.objects.count(), 0)  # contact deleted after sending
         self.client.force_authenticate(user=None)
         self.assertEqual(self.client.post(url, {'destination': 'late@x.com'}, format='json').status_code, 400)  # already open
+
+
+class NotifyMeSmsTests(ContestBase):
+    def test_sms_reminder_has_no_link(self):
+        from unittest import mock
+        from apps.events.guests import LINK
+        from .models import ContestReminder
+        poll = self.simple_contest()
+        Poll.objects.filter(pk=poll.pk).update(status=Poll.Status.SCHEDULED, opens_at=timezone.now() + timezone.timedelta(days=1))
+        ContestReminder.objects.create(poll=poll, channel='sms', destination='9812345678')
+        self.as_(self.org)
+        with mock.patch('apps.platform.sms_credits.send_paid_sms') as sms, self.captureOnCommitCallbacks(execute=True):
+            self.client.post(f'{API}{poll.id}/status/open/')
+        text = sms.call_args[0][2]
+        self.assertIsNone(LINK.search(text), text)
+        self.assertIn('on Eventlaya to vote', text)
 
 
 class DeleteContestTests(ContestBase):
