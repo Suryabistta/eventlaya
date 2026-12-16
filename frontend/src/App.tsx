@@ -72,6 +72,7 @@ const ContestantSelfPage = lazyPage(() => import('./pages/voting/contest/Contest
 const ExploreEventsPage = lazyPage(() => import('./pages/ExploreEventsPage'), 'ExploreEventsPage')
 const AdminOverviewPage = lazyPage(() => import('./pages/admin/OverviewPage'), 'OverviewPage')
 const OrganizationsPage = lazyPage(() => import('./pages/admin/OrganizationsPage'), 'OrganizationsPage')
+const NewOrganizationPage = lazyPage(() => import('./pages/admin/NewOrganizationPage'), 'NewOrganizationPage')
 const OrganizationDetailPage = lazyPage(() => import('./pages/admin/OrganizationDetailPage'), 'OrganizationDetailPage')
 const ApprovalsQueuePage = lazyPage(() => import('./pages/admin/approvals/QueuePage'), 'ApprovalsQueuePage')
 const WhiteLabelApprovalsPage = lazyPage(() => import('./pages/admin/approvals/WhiteLabelApprovalsPage'), 'WhiteLabelApprovalsPage')
@@ -299,6 +300,7 @@ export const App: React.FC = () => {
               >
                 <Route index element={<AdminOverviewPage />} />
                 <Route path="organizations" element={<OrganizationsPage />} />
+                <Route path="organizations/new" element={<NewOrganizationPage />} />
                 <Route path="organizations/:id" element={<OrganizationDetailPage />} />
                 <Route path="approvals" element={<ApprovalsQueuePage />} />
                 <Route path="approvals/white-label" element={<WhiteLabelApprovalsPage />} />

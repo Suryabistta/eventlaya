@@ -1,16 +1,12 @@
 import React, { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Copy, KeyRound, Mail } from 'lucide-react'
-import { ApiError } from '@/services/api'
-import { useCities } from '@/lib/cities'
-import { Button, Input, Modal, Select, useToast } from '@/components/ui'
+import { Button, Modal, useToast } from '@/components/ui'
 import { cn } from '@/lib/utils'
-import { platformApi, type NewOrganization } from './api'
-import { Switch } from './shared'
+import { platformApi } from './api'
 
 /** Read-only value with a copy button: a temporary password or a set-password link, shown once. */
-const CopyValue: React.FC<{ label: string; value: string; mono?: boolean }> = ({ label, value, mono }) => {
+export const CopyValue: React.FC<{ label: string; value: string; mono?: boolean }> = ({ label, value, mono }) => {
   const toast = useToast()
   return (
     <div className="space-y-1.5">
@@ -32,7 +28,7 @@ const CopyValue: React.FC<{ label: string; value: string; mono?: boolean }> = ({
   )
 }
 
-const LinkFallback: React.FC<{ link: string }> = ({ link }) => (
+export const LinkFallback: React.FC<{ link: string }> = ({ link }) => (
   <div className="space-y-3">
     <p className="text-sm text-ink-700">
       The email couldn’t be sent. Share this link with them directly (WhatsApp, SMS). It works once and expires in 3 days.
@@ -40,129 +36,6 @@ const LinkFallback: React.FC<{ link: string }> = ({ link }) => (
     <CopyValue label="Set-password link" value={link} />
   </div>
 )
-
-const EMPTY: NewOrganization = { organization_name: '', email: '', role: 'organizer', phone: '', city: '', is_verified: false }
-
-/** Superadmin → Organizations → Add organization. The organization sets its own password from the welcome email. */
-export const AddOrganizationModal: React.FC<{ open: boolean; onClose: () => void; role?: NewOrganization['role'] }> = ({ open, onClose, role = 'organizer' }) => {
-  const cities = useCities()
-  const toast = useToast()
-  const qc = useQueryClient()
-  const navigate = useNavigate()
-  const [form, setForm] = useState({ ...EMPTY, role })
-  // Opened from "Add vendor": start on the vendor type
-  React.useEffect(() => { if (open) setForm((f) => ({ ...f, role })) }, [open, role])
-  const [errors, setErrors] = useState<Partial<Record<keyof NewOrganization, string>>>({})
-  const [fallback, setFallback] = useState<{ id: string; link: string } | null>(null)
-  const set = <K extends keyof NewOrganization>(k: K, v: NewOrganization[K]) => setForm((f) => ({ ...f, [k]: v }))
-
-  const close = () => {
-    setForm(EMPTY)
-    setErrors({})
-    setFallback(null)
-    onClose()
-  }
-
-  const create = useMutation({
-    mutationFn: () => platformApi.createOrganization({ ...form, organization_name: form.organization_name.trim(), email: form.email.trim() }),
-    onSuccess: (res) => {
-      void qc.invalidateQueries({ queryKey: ['platform', 'organizations'] })
-      if (res.set_password_link) {
-        setFallback({ id: res.id, link: res.set_password_link })
-        return
-      }
-      toast.success(`${res.name} added`, `Welcome email sent to ${res.email}`)
-      close()
-      navigate(`/admin/organizations/${res.id}`)
-    },
-    onError: (err: Error) => {
-      const data = err instanceof ApiError ? (err.data as Record<string, string[] | undefined>) : {}
-      const fieldErrors = { organization_name: data?.organization_name?.[0], email: data?.email?.[0], role: data?.role?.[0], phone: data?.phone?.[0] }
-      setErrors(fieldErrors)
-      if (!Object.values(fieldErrors).some(Boolean)) toast.error('Couldn’t add the organization', err.message)
-    },
-  })
-
-  if (fallback)
-    return (
-      <Modal
-        open={open}
-        onClose={close}
-        title="Organization added"
-        footer={
-          <Button
-            onClick={() => {
-              const id = fallback.id
-              close()
-              navigate(`/admin/organizations/${id}`)
-            }}
-          >
-            Open organization
-          </Button>
-        }
-      >
-        <LinkFallback link={fallback.link} />
-      </Modal>
-    )
-
-  return (
-    <Modal
-      open={open}
-      onClose={close}
-      title={form.role === 'vendor' ? 'Add vendor' : 'Add organization'}
-      description="They get an email with a link to set their password. Starts on the Free plan."
-      footer={
-        <>
-          <Button variant="secondary" onClick={close}>
-            Cancel
-          </Button>
-          <Button type="submit" form="add-org-form" loading={create.isPending}>
-            Add and send email
-          </Button>
-        </>
-      }
-    >
-      <form
-        id="add-org-form"
-        className="space-y-4"
-        noValidate
-        onSubmit={(e) => {
-          e.preventDefault()
-          const errs: typeof errors = {}
-          if (!form.organization_name.trim()) errs.organization_name = 'Enter the organization name.'
-          if (!/^\S+@\S+\.\S+$/.test(form.email.trim())) errs.email = 'Enter a valid email address.'
-          const digits = (form.phone ?? '').replace(/\D/g, '').length
-          if (digits < 7 || digits > 15) errs.phone = 'Enter a valid mobile number.'
-          setErrors(errs)
-          if (!Object.keys(errs).length) create.mutate()
-        }}
-      >
-        <Input label={form.role === 'vendor' ? 'Business name' : 'Organization name'} required autoFocus value={form.organization_name} error={errors.organization_name} onChange={(e) => set('organization_name', e.target.value)} />
-        <Input label="Email" type="email" required value={form.email} error={errors.email} onChange={(e) => set('email', e.target.value)} hint="They sign in with this" />
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Select label="Type" value={form.role} error={errors.role} onChange={(e) => set('role', e.target.value as NewOrganization['role'])}>
-            <option value="organizer">Event company</option>
-            <option value="vendor">Vendor / venue</option>
-          </Select>
-          <Select label="City" value={form.city} onChange={(e) => set('city', e.target.value)}>
-            <option value="">Not set</option>
-            {cities.map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </Select>
-        </div>
-        <Input label="Mobile number" type="tel" required placeholder="98XXXXXXXX" value={form.phone} error={errors.phone} onChange={(e) => set('phone', e.target.value)} />
-        <label className="flex items-center justify-between gap-4 rounded-[10px] border border-ink-200 p-3">
-          <span className="text-sm">
-            <span className="block font-medium text-ink-900">Verified</span>
-            <span className="text-ink-500">Shows the blue tick next to their name</span>
-          </span>
-          <Switch checked={!!form.is_verified} label="Verified" onChange={(v) => set('is_verified', v)} />
-        </label>
-      </form>
-    </Modal>
-  )
-}
 
 type Result = { kind: 'temporary'; password: string } | { kind: 'email'; link?: string; email: string }
 

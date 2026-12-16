@@ -3,8 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Building2, ChevronRight, Plus, Search } from 'lucide-react'
 import { VerifiedBadge } from '@/components/VerifiedBadge'
-import { AddOrganizationModal } from './OrganizationActions'
-import { Badge, Button, Card, EmptyState, ErrorState, PageHeader, Select, Skeleton, useToast } from '@/components/ui'
+import { Badge, Button, ButtonLink, Card, EmptyState, ErrorState, PageHeader, Select, Skeleton, useToast } from '@/components/ui'
 import { platformApi, STATS_KEY, type Organization } from './api'
 import { PAGE, fmtDate, fmtNum } from './shared'
 
@@ -74,7 +73,6 @@ export const OrganizationsPage: React.FC = () => {
   const plan = params.get('plan') || 'all'
   const city = params.get('city') || ''
   const [search, setSearch] = useState(params.get('search') || '')
-  const [adding, setAdding] = useState<false | 'organizer' | 'vendor'>(false)
   const [debounced, setDebounced] = useState(search)
   const orgStatus = useOrgStatus()
 
@@ -118,16 +116,15 @@ export const OrganizationsPage: React.FC = () => {
         description="Every event company and vendor on Eventlaya. Open one to see their events, or suspend an account."
         actions={
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding('vendor')}>
+            <ButtonLink to="/admin/organizations/new?type=vendor" variant="secondary" icon={<Plus className="h-4 w-4" />}>
               Add vendor
-            </Button>
-            <Button icon={<Plus className="h-4 w-4" />} onClick={() => setAdding('organizer')}>
+            </ButtonLink>
+            <ButtonLink to="/admin/organizations/new" icon={<Plus className="h-4 w-4" />}>
               Add organization
-            </Button>
+            </ButtonLink>
           </div>
         }
       />
-      <AddOrganizationModal open={Boolean(adding)} role={adding || 'organizer'} onClose={() => setAdding(false)} />
 
       <Card>
         <div className="grid gap-3 border-b border-ink-100 p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-4 2xl:grid-cols-[minmax(0,1fr)_200px_160px_160px_190px]">
