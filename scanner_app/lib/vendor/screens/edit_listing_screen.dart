@@ -37,6 +37,7 @@ class _EditListingScreenState extends ConsumerState<EditListingScreen> {
   final _formKey = GlobalKey<FormState>();
   final _text = <String, TextEditingController>{};
   final _choice = <String, String>{};
+  final _flag = <String, bool>{};
   late final Map<String, Object?> _initial;
   List<({String id, String name})>? _categories;
   bool _busy = false;
@@ -88,6 +89,8 @@ class _EditListingScreenState extends ConsumerState<EditListingScreen> {
       _choice['venue_type'] = _str(_json['venue_type']);
     } else {
       _choice['category'] = _str(_json['category']);
+      // Off by default: the public page hides the number until the vendor turns it on
+      _flag['show_phone'] = _json['show_phone'] == true;
       ref.read(vendorApiProvider).vendorCategories().then((c) {
         if (mounted) setState(() => _categories = c);
       }).catchError((Object _) {
@@ -117,6 +120,7 @@ class _EditListingScreenState extends ConsumerState<EditListingScreen> {
             _ => e.value.text.trim(),
           },
         ..._choice,
+        ..._flag,
       };
 
   static bool _same(Object? a, Object? b) =>
@@ -360,6 +364,16 @@ class _EditListingScreenState extends ConsumerState<EditListingScreen> {
                         icon: Icons.phone_outlined,
                         keyboard: TextInputType.phone,
                         validator: (v) => _required(v, 'a phone number')),
+                    ListRow(
+                      leading: const _RowIcon(Icons.visibility_outlined),
+                      title: 'Show phone on my page',
+                      subtitle: 'Off: people reach you by quote requests and your number stays private.',
+                      trailing: Switch.adaptive(
+                        value: _flag['show_phone'] ?? false,
+                        onChanged: (v) => setState(() => _flag['show_phone'] = v),
+                      ),
+                      onTap: () => setState(() => _flag['show_phone'] = !(_flag['show_phone'] ?? false)),
+                    ),
                     _field('email', 'Email (optional)',
                         icon: Icons.mail_outline_rounded,
                         keyboard: TextInputType.emailAddress,

@@ -189,6 +189,18 @@ class PublicVisibilityTests(APITestCase):
             self.assertEqual(res.json()['listing_status'], 'pending')
             self.assertEqual(self.client.get(f'/api/marketplace/vendors/{self.pending_vendor.id}/').status_code, 200)
 
+    def test_vendor_phone_hidden_until_vendor_turns_it_on(self):
+        url = f'/api/marketplace/vendors/{self.live_vendor.id}/'
+        self.assertEqual(self.client.get(url).json()['phone'], '')
+        self.assertEqual(self.client.get('/api/marketplace/vendors/').json()[0]['phone'], '')
+        for user in (self.owner, self.admin):  # the owner still sees and edits it
+            self.client.force_authenticate(user)
+            self.assertEqual(self.client.get(url).json()['phone'], '9800000000')
+        self.client.force_authenticate(self.owner)
+        self.assertEqual(self.client.patch(url, {'show_phone': True}, format='json').status_code, 200)
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(url).json()['phone'], '9800000000')
+
     def test_inquiry_to_unapproved_venue_is_refused(self):
         res = self.client.post(f'/api/marketplace/venues/{self.pending.id}/inquiries/', {
             'sender_name': 'A', 'sender_email': 'a@x.com', 'sender_phone': '98', 'event_date': '2030-01-01', 'message': 'Hi',

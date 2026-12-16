@@ -55,6 +55,7 @@ const VendorProfileForm: React.FC<{ existing?: OwnedVendorProfile }> = ({ existi
     hide_price: existing?.hide_price ?? false,
     address: existing?.address ?? '',
     phone: existing?.phone ?? user?.phone ?? '',
+    show_phone: existing?.show_phone ?? false,
     email: existing?.email ?? user?.email ?? '',
     description: existing?.description ?? '',
     starting_price: existing ? String(Number(existing.starting_price)) : '',
@@ -205,6 +206,13 @@ const VendorProfileForm: React.FC<{ existing?: OwnedVendorProfile }> = ({ existi
             <Input label="Phone" type="tel" required value={form.phone} onChange={(e) => set('phone', e.target.value)} placeholder="98XXXXXXXX" />
             <Input label="Email" type="email" hint="Quote requests are sent here" value={form.email} onChange={(e) => set('email', e.target.value)} placeholder="bookings@business.com" />
           </div>
+          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-ink-200 bg-white p-3 hover:bg-ink-50">
+            <input type="checkbox" checked={form.show_phone ?? false} onChange={(e) => set('show_phone', e.target.checked)} className="mt-0.5 h-4 w-4 rounded border-ink-300 text-brand-600 focus:ring-brand-500/30" />
+            <span>
+              <span className="block text-sm font-medium text-ink-900">Show my phone number on my page</span>
+              <span className="block text-xs text-ink-500">Off by default. When off, people reach you through quote requests, and your number stays private.</span>
+            </span>
+          </label>
         </Section>
 
         <div className="hidden justify-end gap-2 lg:flex">{actions}</div>

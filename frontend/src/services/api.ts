@@ -277,6 +277,8 @@ export interface Poll {
 export interface Vendor {
   /** Shows “Price on request”; the public then gets no price */
   hide_price?: boolean
+  /** Off by default: the public then gets an empty phone */
+  show_phone?: boolean
   /** Other places they work in (listed cities or typed) */
   service_areas?: string[]
   /** Owner's saved time slots for opening dates (empty = whole day only) */

@@ -41,6 +41,8 @@ class VendorProfile(models.Model):
     service_areas = models.JSONField(default=list, blank=True)
     address = models.CharField(max_length=255, blank=True)
     phone = models.CharField(max_length=30)
+    # Off by default: the public page hides the number until the vendor turns it on (quote requests still work)
+    show_phone = models.BooleanField(default=False, help_text='Show the phone number on the public page')
     email = models.EmailField(blank=True)
     description = models.TextField()
     starting_price = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)

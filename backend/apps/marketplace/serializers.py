@@ -152,7 +152,7 @@ class VendorProfileSerializer(AdminOnlyFieldsMixin, serializers.ModelSerializer)
         model = VendorProfile
         fields = [
             'id', 'user', 'business_name', 'logo', 'category', 'category_name',
-            'category_slug', 'city', 'service_areas', 'address', 'phone', 'email', 'hide_price',
+            'category_slug', 'city', 'service_areas', 'address', 'phone', 'show_phone', 'email', 'hide_price',
             'description', 'starting_price', 'portfolio_images', 'featured_image',
             'is_verified', 'is_featured', 'rating', 'listing_status', 'review_note', 'is_paused', 'slot_presets', 'created_at'
         ]
@@ -171,6 +171,8 @@ class VendorProfileSerializer(AdminOnlyFieldsMixin, serializers.ModelSerializer)
         data = apply_review_stats(super().to_representation(obj), obj, 'vendor', None)
         if obj.hide_price and not sees_real_price(self, obj.user_id):
             data['starting_price'] = None  # "Price on request"
+        if not obj.show_phone and not sees_real_price(self, obj.user_id):
+            data['phone'] = ''  # vendor keeps the number private
         return data
 
 

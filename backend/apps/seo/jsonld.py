@@ -306,7 +306,7 @@ def vendor(v):
         areaServed={'@type': 'City', 'name': v.city} if v.city else None,
         provider=_clean({
             '@type': 'LocalBusiness', 'name': v.business_name, 'address': postal_address(v.address, v.city),
-            'telephone': v.phone or None, 'email': v.email or None, 'image': images[0] if images else None,
+            'telephone': (v.phone if v.show_phone else None) or None, 'email': v.email or None, 'image': images[0] if images else None,
         }),
         offers=_clean({
             '@type': 'Offer', 'priceCurrency': 'NPR', 'price': price_str(price), 'description': 'Starting price',
