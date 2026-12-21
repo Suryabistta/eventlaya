@@ -43,8 +43,9 @@ export const VenueCard: React.FC<{ venue: VenueWithSpaces; to: string; compact?:
       </p>
     </div>
 
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink-100 px-5 py-3">
-      <p className="text-sm text-ink-500">
+    {/* compact on small phones (<380px): less padding, no button icon (and smaller price text under 340px), so price and button stay on one line and the card keeps the event-card height */}
+    <div className={cn('flex flex-wrap items-center justify-between gap-3 border-t border-ink-100 px-5 py-3', compact && 'max-[379px]:gap-2 max-[379px]:px-4 max-[339px]:px-3')}>
+      <p className={cn('text-sm text-ink-500', compact && 'max-[339px]:text-xs')}>
         {priceHidden(venue.price_from ?? venue.price_per_day) ? (
           <span className="font-semibold text-ink-700">Price on request</span>
         ) : (
@@ -54,7 +55,7 @@ export const VenueCard: React.FC<{ venue: VenueWithSpaces; to: string; compact?:
           </>
         )}
       </p>
-      <ButtonLink to={to} size="sm" variant="secondary" className="relative z-10" tabIndex={-1} aria-hidden icon={<Building2 className="h-4 w-4" aria-hidden />}>
+      <ButtonLink to={to} size="sm" variant="secondary" className="relative z-10" tabIndex={-1} aria-hidden icon={<Building2 className={cn('h-4 w-4', compact && 'max-[379px]:hidden')} aria-hidden />}>
         View venue
       </ButtonLink>
     </div>
@@ -96,11 +97,12 @@ export const VendorCard: React.FC<{ vendor: Vendor; to: string; compact?: boolea
         </div>
       </div>
     </div>
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink-100 px-5 py-3">
-      <p className="text-sm text-ink-500">
+    {/* compact on small phones (<380px): less padding, no button icon (and smaller price text under 340px), so price and button stay on one line and the card keeps the event-card height */}
+    <div className={cn('flex flex-wrap items-center justify-between gap-3 border-t border-ink-100 px-5 py-3', compact && 'max-[379px]:gap-2 max-[379px]:px-4 max-[339px]:px-3')}>
+      <p className={cn('text-sm text-ink-500', compact && 'max-[339px]:text-xs')}>
         {priceHidden(vendor.starting_price) ? <span className="font-semibold text-ink-700">Price on request</span> : <>From <span className="font-semibold text-ink-900 tabular">{formatRs(vendor.starting_price)}</span></>}
       </p>
-      <ButtonLink to={to} size="sm" variant="secondary" className="relative z-10" tabIndex={-1} aria-hidden icon={<Store className="h-4 w-4" aria-hidden />}>
+      <ButtonLink to={to} size="sm" variant="secondary" className="relative z-10" tabIndex={-1} aria-hidden icon={<Store className={cn('h-4 w-4', compact && 'max-[379px]:hidden')} aria-hidden />}>
         View vendor
       </ButtonLink>
     </div>
