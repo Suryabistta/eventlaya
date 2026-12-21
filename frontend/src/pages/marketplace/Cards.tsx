@@ -14,7 +14,7 @@ const stretchedLink = 'after:absolute after:inset-0 after:rounded-2xl after:cont
 export const VenueCard: React.FC<{ venue: VenueWithSpaces; to: string; compact?: boolean }> = ({ venue, to, compact }) => {
   return (
   <Card className={cn('relative flex flex-col overflow-hidden', compact ? 'rounded-lg border border-ink-200 bg-white shadow-none transition-[border-color,box-shadow] hover:border-ink-300 hover:shadow-[0_8px_24px_rgba(28,23,36,0.08)]' : 'transition-shadow hover:shadow-md')}>
-    <div className={cn('relative shrink-0', compact ? 'aspect-[16/9]' : 'h-48 sm:h-60')}>
+    <div className={cn('relative shrink-0 overflow-hidden', compact ? 'aspect-[16/9]' : 'h-48 sm:h-60')}>
       <Photo src={venue.featured_image || venue.images?.[0]} className="h-full w-full" />
       <div className="absolute left-3 top-3 flex gap-1.5">
         <Badge className="bg-white/95 text-ink-800 shadow-2xs">{venue.venue_type_display || venue.venue_type}</Badge>
@@ -64,7 +64,7 @@ export const VenueCard: React.FC<{ venue: VenueWithSpaces; to: string; compact?:
 export const VendorCard: React.FC<{ vendor: Vendor; to: string; compact?: boolean }> = ({ vendor, to, compact }) => (
   <Card className={cn('relative flex flex-col overflow-hidden', compact ? 'rounded-lg border border-ink-200 bg-white shadow-none transition-[border-color,box-shadow] hover:border-ink-300 hover:shadow-[0_8px_24px_rgba(28,23,36,0.08)]' : 'transition-shadow hover:shadow-md')}>
     {/* Same photo area as venue cards, with the vendor type on the top left */}
-    <div className={cn('relative shrink-0', compact ? 'aspect-[16/9]' : 'h-48 sm:h-60')}>
+    <div className={cn('relative shrink-0 overflow-hidden', compact ? 'aspect-[16/9]' : 'h-48 sm:h-60')}>
       <Photo src={vendor.featured_image || vendor.portfolio_images?.[0]} icon={Store} className="h-full w-full" />
       <div className="absolute left-3 top-3 flex gap-1.5">
         {vendor.category_name && <Badge className="bg-white/95 text-ink-800 shadow-2xs">{vendor.category_name}</Badge>}
