@@ -29,7 +29,8 @@ export const VenueCard: React.FC<{ venue: VenueWithSpaces; to: string; compact?:
     </div>
 
     {/* Same body and footer as the vendor card: name, place, rating; price on the left, button on the right */}
-    <div className="flex flex-1 flex-col gap-2 p-5">
+    {/* compact (home page): 189px body + 57px footer = an event card with a two-line title, so the rows match */}
+    <div className={cn('flex flex-1 flex-col gap-2 p-5', compact && 'min-h-[189px]')}>
       <h3 className="text-base font-bold leading-snug text-ink-900">
         <Link to={to} className={`hover:text-brand-700 ${stretchedLink}`}>
           {venue.name}
@@ -77,7 +78,8 @@ export const VendorCard: React.FC<{ vendor: Vendor; to: string; compact?: boolea
         </span>
       )}
     </div>
-    <div className="flex flex-1 flex-col gap-2 p-5">
+    {/* compact (home page): 189px body + 57px footer = an event card with a two-line title, so the rows match */}
+    <div className={cn('flex flex-1 flex-col gap-2 p-5', compact && 'min-h-[189px]')}>
       <div className="flex min-w-0 items-center gap-3">
         <BusinessLogo src={mediaUrl(vendor.logo) ?? undefined} />
         <div className="min-w-0">
