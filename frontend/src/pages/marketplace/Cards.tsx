@@ -41,6 +41,8 @@ export const VenueCard: React.FC<{ venue: VenueWithSpaces; to: string; compact?:
         <MapPin className="h-4 w-4 shrink-0 text-ink-400" aria-hidden />
         <span className="truncate">{venue.city || venue.address}</span>
       </p>
+      {/* compact: the description fills the space under the name, at most 3 lines so the card height never changes */}
+      {compact && venue.description?.trim() && <p className="line-clamp-3 text-sm leading-5 text-ink-600">{venue.description}</p>}
     </div>
 
     {/* compact on small phones (<380px): less padding, no button icon (and smaller price text under 340px), so price and button stay on one line and the card keeps the event-card height */}
@@ -96,6 +98,8 @@ export const VendorCard: React.FC<{ vendor: Vendor; to: string; compact?: boolea
           </p>
         </div>
       </div>
+      {/* compact: the description fills the space under the name, at most 3 lines so the card height never changes */}
+      {compact && vendor.description?.trim() && <p className="line-clamp-3 text-sm leading-5 text-ink-600">{vendor.description}</p>}
     </div>
     {/* compact on small phones (<380px): less padding, no button icon (and smaller price text under 340px), so price and button stay on one line and the card keeps the event-card height */}
     <div className={cn('flex flex-wrap items-center justify-between gap-3 border-t border-ink-100 px-5 py-3', compact && 'max-[379px]:gap-2 max-[379px]:px-4 max-[339px]:px-3')}>
