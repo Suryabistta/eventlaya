@@ -31,18 +31,18 @@ export const VenueCard: React.FC<{ venue: VenueWithSpaces; to: string; compact?:
     {/* Same body and footer as the vendor card: name, place, rating; price on the left, button on the right */}
     {/* compact (home page): 189px body + 57px footer = an event card with a two-line title, so the rows match */}
     <div className={cn('flex flex-1 flex-col gap-2 p-5', compact && 'min-h-[189px]')}>
-      <h3 className="text-base font-bold leading-snug text-ink-900">
-        <Link to={to} className={`hover:text-brand-700 ${stretchedLink}`}>
+      <h3 className={cn('text-base font-bold leading-snug text-ink-900', compact && 'flex min-w-0 items-center')}>
+        <Link to={to} className={cn(`hover:text-brand-700 ${stretchedLink}`, compact && 'truncate')} title={compact ? venue.name : undefined}>
           {venue.name}
         </Link>
-        {venue.is_verified && <Verified label="Verified venue" />}
+        {venue.is_verified && <Verified label="Verified venue" className={compact ? 'shrink-0' : undefined} />}
       </h3>
       <p className="flex items-center gap-1 text-sm text-ink-500">
         <MapPin className="h-4 w-4 shrink-0 text-ink-400" aria-hidden />
         <span className="truncate">{venue.city || venue.address}</span>
       </p>
-      {/* compact: the description fills the space under the name, at most 3 lines so the card height never changes */}
-      {compact && venue.description?.trim() && <p className="line-clamp-3 text-sm leading-5 text-ink-600">{venue.description}</p>}
+      {/* compact: the description fills the space under the name, at most 4 lines; the name stays on one line so the card height never changes */}
+      {compact && venue.description?.trim() && <p className="line-clamp-4 text-sm leading-5 text-ink-600">{venue.description}</p>}
     </div>
 
     {/* compact on small phones (<380px): less padding, no button icon (and smaller price text under 340px), so price and button stay on one line and the card keeps the event-card height */}
@@ -86,11 +86,11 @@ export const VendorCard: React.FC<{ vendor: Vendor; to: string; compact?: boolea
       <div className="flex min-w-0 items-center gap-3">
         <BusinessLogo src={mediaUrl(vendor.logo) ?? undefined} />
         <div className="min-w-0">
-          <h3 className="text-base font-bold leading-snug text-ink-900">
-            <Link to={to} className={`hover:text-brand-700 ${stretchedLink}`}>
+          <h3 className={cn('text-base font-bold leading-snug text-ink-900', compact && 'flex min-w-0 items-center')}>
+            <Link to={to} className={cn(`hover:text-brand-700 ${stretchedLink}`, compact && 'truncate')} title={compact ? vendor.business_name : undefined}>
               {vendor.business_name}
             </Link>
-            {vendor.is_verified && <Verified label="Verified business" />}
+            {vendor.is_verified && <Verified label="Verified business" className={compact ? 'shrink-0' : undefined} />}
           </h3>
           <p className="mt-0.5 flex items-center gap-1 text-sm text-ink-500">
             <MapPin className="h-4 w-4 shrink-0 text-ink-400" aria-hidden />
@@ -98,8 +98,8 @@ export const VendorCard: React.FC<{ vendor: Vendor; to: string; compact?: boolea
           </p>
         </div>
       </div>
-      {/* compact: the description fills the space under the name, at most 3 lines so the card height never changes */}
-      {compact && vendor.description?.trim() && <p className="line-clamp-3 text-sm leading-5 text-ink-600">{vendor.description}</p>}
+      {/* compact: the description fills the space under the name, at most 4 lines; the name stays on one line so the card height never changes */}
+      {compact && vendor.description?.trim() && <p className="line-clamp-4 text-sm leading-5 text-ink-600">{vendor.description}</p>}
     </div>
     {/* compact on small phones (<380px): less padding, no button icon (and smaller price text under 340px), so price and button stay on one line and the card keeps the event-card height */}
     <div className={cn('flex flex-wrap items-center justify-between gap-3 border-t border-ink-100 px-5 py-3', compact && 'max-[379px]:gap-2 max-[379px]:px-4 max-[339px]:px-3')}>
