@@ -265,6 +265,16 @@ def scope_events(queryset, request, field='organizer'):
     return queryset.filter(**{f'{field}_id': tenant.organizer_id})
 
 
+def scope_listed_events(queryset, request=None, field=''):
+    """For public event *lists*: on a white-label site that organizer's events (all of them); on Eventlaya itself
+    only events the superadmin hasn't taken off Eventlaya's lists (Event.listed_on_platform). Event pages opened
+    by link don't use this: an unlisted event still opens everywhere."""
+    tenant = tenant_for_request(request) if request is not None else None
+    if tenant is not None:
+        return queryset.filter(**{f'{field}organizer_id': tenant.organizer_id})
+    return queryset.filter(**{f'{field}listed_on_platform': True})
+
+
 def live_branding_for_organizer(organizer):
     """The organizer's live white-label (for email links), or None."""
     branding = getattr(organizer, 'tenant_branding', None) if organizer is not None else None

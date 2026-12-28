@@ -332,9 +332,8 @@ def _upcoming_events(request=None):
     today = timezone.localdate()
     qs = Event.objects.filter(status__in=PUBLIC_EVENT_STATUSES, hidden_by_admin=False).exclude(status=Event.Status.COMPLETED)
     qs = qs.filter(Q(end_date__gte=today) | Q(end_date__isnull=True, start_date__gte=today))
-    if request is not None:
-        from apps.accounts.tenancy import scope_events
-        qs = scope_events(qs, request)
+    from apps.accounts.tenancy import scope_listed_events
+    qs = scope_listed_events(qs, request)
     return list(qs.select_related('organizer').order_by('start_date', 'start_time'))
 
 

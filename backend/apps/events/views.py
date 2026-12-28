@@ -9,7 +9,7 @@ from rest_framework.response import Response
 from .models import Event, EventTicket, EventGate, GateScanLog, StaffGateAssignment, TicketType
 from .serializers import EventSerializer, EventTicketSerializer, GateScanLogSerializer, EventGateSerializer, EventPageSerializer, assignment_data
 from .ticketing import public_ticket_types, ticket_type_breakdown, ticket_type_gate_error
-from apps.accounts.tenancy import scope_events
+from apps.accounts.tenancy import scope_events, scope_listed_events
 
 
 def _is_uuid(value):
@@ -127,7 +127,7 @@ class PublicEventListView(APIView):
 
     def get(self, request):
         Event.open_due_registrations(Event.objects.filter(status__in=PUBLIC_EVENT_STATUSES))
-        events = scope_events(Event.objects.filter(status__in=PUBLIC_EVENT_STATUSES, hidden_by_admin=False).select_related('organizer'), request)
+        events = scope_listed_events(Event.objects.filter(status__in=PUBLIC_EVENT_STATUSES, hidden_by_admin=False).select_related('organizer'), request)
 
         when = request.query_params.get('when', 'upcoming')
         today = timezone.localdate()

@@ -48,6 +48,18 @@ export const FeaturedEventsPage: React.FC = () => {
     },
     onError: (err: Error) => toast.error('Couldn’t update the event', err.message),
   })
+  // On / off Eventlaya's own lists: an event off them still shows on the organizer's white-label site and by link
+  const listing = useMutation({
+    mutationFn: (e: FeaturedEventRow) => platformApi.listEvent(e.id, !e.listed_on_platform),
+    onSuccess: (e) => {
+      void qc.invalidateQueries({ queryKey: ['admin-featured-events'] })
+      void qc.invalidateQueries({ queryKey: ['public-events'] })
+      void qc.invalidateQueries({ queryKey: ['landing'] })
+      if (e.listed_on_platform) toast.success(`${e.title} is back on Eventlaya’s lists`)
+      else toast.success(`${e.title} is off Eventlaya’s lists`, e.own_site ? `Still listed on ${e.own_site}. The event page opens by link.` : 'The organizer has no site of their own, so it opens by link only.')
+    },
+    onError: (err: Error) => toast.error('Couldn’t update the event', err.message),
+  })
   const [hiding, setHiding] = useState<FeaturedEventRow | null>(null)
   const [reason, setReason] = useState('')
 
@@ -62,7 +74,7 @@ export const FeaturedEventsPage: React.FC = () => {
       >
         <Textarea label="Reason (the organizer sees this)" rows={3} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Misleading ticket information. Fix it and contact us." />
       </Modal>
-      <PageHeader title="Featured & hidden events" description="Featured events are listed first on the events page and in the app. Hidden events disappear from every public page and take no sign-ups; the organizer sees your reason." />
+      <PageHeader title="Featured & hidden events" description="Featured events are listed first on the events page and in the app. “Off Eventlaya” takes an event off Eventlaya’s own lists (events page, home page, search, the app) but keeps it on the organizer’s own site, and its link still works. Hidden events disappear from every public page and take no sign-ups; the organizer sees your reason." />
       <Card className="border-marigold-200 bg-marigold-50 p-4 text-sm text-ink-700">
         <p className="font-semibold text-ink-900">
           <Star className="mr-1.5 inline h-4 w-4 fill-current text-marigold-500" aria-hidden />
@@ -113,8 +125,9 @@ export const FeaturedEventsPage: React.FC = () => {
         <Card className="overflow-hidden p-0">
           <ul className="divide-y divide-ink-100">
             {data.map((e) => (
-              <li key={e.id} className="flex items-center gap-4 px-5 py-3">
-                <div className="min-w-0 flex-1">
+              <li key={e.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3">
+                {/* Phones: title on its own line, buttons below it */}
+                <div className="min-w-0 basis-full sm:basis-0 sm:flex-1">
                   <p className="flex flex-wrap items-center gap-2 font-semibold text-ink-900">
                     <Link to={`/e/${e.slug}`} target="_blank" className="truncate hover:text-brand-700 hover:underline">
                       {e.title}
@@ -122,6 +135,7 @@ export const FeaturedEventsPage: React.FC = () => {
                     {e.is_featured && <Badge tone="warning">Featured</Badge>}
                     {e.over && <Badge tone="neutral">Ended</Badge>}
                     {e.hidden_by_admin && <Badge tone="danger">Hidden</Badge>}
+                    {!e.listed_on_platform && <Badge tone="neutral">{e.own_site ? `Only on ${e.own_site}` : 'Not on Eventlaya · link only'}</Badge>}
                   </p>
                   <p className="truncate text-sm text-ink-500">{[e.organizer, fmtDate(e.start_date), e.location].filter(Boolean).join(' · ')}</p>
                 </div>
@@ -130,7 +144,13 @@ export const FeaturedEventsPage: React.FC = () => {
                 ) : (
                   <Button size="sm" variant="ghost" className="text-red-700" onClick={() => { setReason(''); setHiding(e) }}>Hide</Button>
                 )}
-                <Button size="sm" variant={e.is_featured ? 'secondary' : 'primary'} icon={<Star className={cn('h-4 w-4', e.is_featured && 'fill-current text-marigold-500')} aria-hidden />} disabled={toggle.isPending || e.hidden_by_admin} onClick={() => toggle.mutate(e)} aria-label={`${e.is_featured ? 'Remove from featured' : 'Feature'} ${e.title}`}>
+                {!e.hidden_by_admin && (
+                  <Button size="sm" variant="secondary" loading={listing.isPending && listing.variables?.id === e.id} disabled={listing.isPending} onClick={() => listing.mutate(e)}
+                    title={e.listed_on_platform ? 'Take it off Eventlaya’s lists; it stays on the organizer’s own site and opens by link' : 'List it on Eventlaya again'}>
+                    {e.listed_on_platform ? 'Off Eventlaya' : 'Show on Eventlaya'}
+                  </Button>
+                )}
+                <Button size="sm" variant={e.is_featured ? 'secondary' : 'primary'} icon={<Star className={cn('h-4 w-4', e.is_featured && 'fill-current text-marigold-500')} aria-hidden />} disabled={toggle.isPending || e.hidden_by_admin || (!e.listed_on_platform && !e.is_featured)} onClick={() => toggle.mutate(e)} aria-label={`${e.is_featured ? 'Remove from featured' : 'Feature'} ${e.title}`}>
                   {e.is_featured ? 'Remove' : 'Feature'}
                 </Button>
               </li>

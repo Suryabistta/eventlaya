@@ -126,6 +126,7 @@ def sitemap_events(request=None, tenant=None):
         Q(end_date__gte=since) | Q(end_date__isnull=True, start_date__gte=since)).select_related('organizer')
     if tenant is not None:
         return list(qs.filter(organizer_id=tenant.organizer_id).order_by('-start_date'))
+    qs = qs.filter(listed_on_platform=True)  # taken off Eventlaya's lists by the superadmin
     cache = {}
     out = []
     for ev in qs.order_by('-start_date'):

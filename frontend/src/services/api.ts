@@ -40,6 +40,8 @@ export interface Event {
   applications_closed_reason?: string | null
   /** Hidden from the public by Eventlaya (moderation), with the reason */
   hidden_by_admin?: boolean
+  /** False = the superadmin took it off Eventlaya's own lists (still on the organizer's white-label site) */
+  listed_on_platform?: boolean
   hidden_reason?: string
   applications_close?: string | null
   /** Scheduled stages (module stage_schedule): registration opens by itself at this time; null = no schedule */

@@ -288,6 +288,8 @@ class AdminAction(models.Model):
         FEATURED_LISTING = 'featured_listing', 'Featured a venue or vendor'
         HID_EVENT = 'hid_event', 'Hid an event from the public'
         UNHID_EVENT = 'unhid_event', 'Showed a hidden event again'
+        UNLISTED_EVENT = 'unlisted_event', 'Took an event off Eventlaya’s lists'
+        LISTED_EVENT = 'listed_event', 'Put an event back on Eventlaya’s lists'
         UNFEATURED_LISTING = 'unfeatured_listing', 'Stopped featuring a venue or vendor'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

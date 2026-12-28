@@ -376,7 +376,7 @@ class PublicContestListView(APIView):
     def get(self, request):
         from django.db.models import Count, Q
         from apps.accounts.modules import module_enabled
-        from apps.accounts.tenancy import scope_events
+        from apps.accounts.tenancy import scope_listed_events
         from apps.events.models import Event
         from apps.platform.models import EventCategory
         from .access import user_of
@@ -386,7 +386,7 @@ class PublicContestListView(APIView):
         sync_due_polls()
         if not module_enabled(CONTESTS, user_of(request)):
             return Response({'results': [], 'counts': {}, 'cities': []})
-        events = scope_events(Event.objects.filter(status__in=PUBLIC_EVENT_STATUSES, hidden_by_admin=False), request)
+        events = scope_listed_events(Event.objects.filter(status__in=PUBLIC_EVENT_STATUSES, hidden_by_admin=False), request)
         qs = Poll.objects.filter(kind=Poll.Kind.CONTEST, show_on_public_page=True, event__in=events) \
             .exclude(status=Poll.Status.DRAFT).select_related('event', 'event__organizer')
         search = request.query_params.get('search', '').strip()

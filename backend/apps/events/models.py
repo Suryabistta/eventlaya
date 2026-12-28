@@ -103,6 +103,9 @@ class Event(models.Model):
     # Superadmin moderation: hidden events are gone from every public page and list, and take no sign-ups
     hidden_by_admin = models.BooleanField(default=False, db_index=True)
     hidden_reason = models.CharField(max_length=300, blank=True, help_text='Shown to the organizer')
+    # Superadmin: off = not on Eventlaya's own lists (Explore, home page, search, city pages, sitemap, the app's
+    # list, voting list). Still listed on the organizer's white-label site, and the event page still opens by link.
+    listed_on_platform = models.BooleanField(default=True, db_index=True)
 
     class PassLayout(models.TextChoices):
         VERTICAL = 'vertical', 'Vertical (phone)'
