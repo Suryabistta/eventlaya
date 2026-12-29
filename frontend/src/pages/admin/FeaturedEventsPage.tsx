@@ -1,7 +1,7 @@
 import React, { useDeferredValue, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Search, Star } from 'lucide-react'
+import { ArrowDown, ArrowUp, Search, Star } from 'lucide-react'
 import { Badge, Button, Card, EmptyState, ErrorState, Modal, PageHeader, Skeleton, Textarea, controlClass, useToast } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { api } from '@/services/api'
@@ -26,6 +26,24 @@ export const FeaturedEventsPage: React.FC = () => {
   const upcoming = useQuery({ queryKey: ['landing', 'events'], queryFn: () => api.getPublicEvents({ when: 'upcoming' }), staleTime: 60_000 })
   const live = (upcoming.data ?? []).filter((e) => e.is_featured)
   const onHome = live.slice(0, 3)
+  const order = useMutation({
+    mutationFn: (ids: string[]) => platformApi.orderFeatured(ids),
+    // The buttons stay busy until the list shows the new order
+    onSuccess: async () => {
+      void qc.invalidateQueries({ queryKey: ['admin-featured-events'] })
+      void qc.invalidateQueries({ queryKey: ['public-events'] })
+      await qc.invalidateQueries({ queryKey: ['landing'] })
+    },
+    onError: (err: Error) => {
+      void upcoming.refetch()
+      toast.error('Couldn’t change the order', err.message)
+    },
+  })
+  const move = (from: number, to: number) => {
+    const ids = live.map((e) => e.id)
+    ids.splice(to, 0, ...ids.splice(from, 1))
+    order.mutate(ids)
+  }
   const toggle = useMutation({
     mutationFn: (e: FeaturedEventRow) => platformApi.featureEvent(e.id, !e.is_featured),
     onSuccess: (e) => {
@@ -60,6 +78,16 @@ export const FeaturedEventsPage: React.FC = () => {
     },
     onError: (err: Error) => toast.error('Couldn’t update the event', err.message),
   })
+  // "Organised by" on the event page (also a button on the event page itself)
+  const organizer = useMutation({
+    mutationFn: (e: FeaturedEventRow) => platformApi.hideOrganizer(e.id, !e.hide_organizer),
+    onSuccess: (e) => {
+      void qc.invalidateQueries({ queryKey: ['admin-featured-events'] })
+      void qc.invalidateQueries({ queryKey: ['publicEvent'] })
+      toast.success(e.hide_organizer ? `“Organised by” is hidden on ${e.title}` : `“Organised by” shows on ${e.title} again`)
+    },
+    onError: (err: Error) => toast.error('Couldn’t update the event', err.message),
+  })
   const [hiding, setHiding] = useState<FeaturedEventRow | null>(null)
   const [reason, setReason] = useState('')
 
@@ -74,21 +102,38 @@ export const FeaturedEventsPage: React.FC = () => {
       >
         <Textarea label="Reason (the organizer sees this)" rows={3} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Misleading ticket information. Fix it and contact us." />
       </Modal>
-      <PageHeader title="Featured & hidden events" description="Featured events are listed first on the events page and in the app. “Off Eventlaya” takes an event off Eventlaya’s own lists (events page, home page, search, the app) but keeps it on the organizer’s own site, and its link still works. Hidden events disappear from every public page and take no sign-ups; the organizer sees your reason." />
+      <PageHeader title="Featured & hidden events" description="Featured events are listed first on the events page and in the app. “Off Eventlaya” takes an event off Eventlaya’s own lists (events page, home page, search, the app) but keeps it on the organizer’s own site, and its link still works. “Hide organizer” removes “Organised by” from the event page. Hidden events disappear from every public page and take no sign-ups; the organizer sees your reason." />
       <Card className="border-marigold-200 bg-marigold-50 p-4 text-sm text-ink-700">
         <p className="font-semibold text-ink-900">
           <Star className="mr-1.5 inline h-4 w-4 fill-current text-marigold-500" aria-hidden />
           On the home page now ({onHome.length} of 3)
         </p>
-        {onHome.length ? (
-          <p className="mt-1">{onHome.map((e) => e.title).join(' · ')}</p>
+        {live.length ? (
+          <ol className="mt-2 divide-y divide-marigold-200" aria-label="Featured events in order">
+            {live.map((e, i) => (
+              <li key={e.id} className="flex items-center gap-3 py-1.5">
+                <span className={cn('flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold', i < 3 ? 'bg-ink-900 text-white' : 'bg-white text-ink-600')}>{i + 1}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="font-medium text-ink-900">{e.title}</span>
+                  <span className="text-ink-500"> · {fmtDate(e.start_date)}</span>
+                  {i >= 3 && <span className="text-ink-500"> · events page only</span>}
+                </span>
+                {live.length > 1 && (
+                  <span className="flex shrink-0 gap-1">
+                    <Button size="sm" variant="secondary" disabled={i === 0 || order.isPending} onClick={() => move(i, i - 1)} aria-label={`Move ${e.title} up`} icon={<ArrowUp className="h-4 w-4" aria-hidden />} />
+                    <Button size="sm" variant="secondary" disabled={i === live.length - 1 || order.isPending} onClick={() => move(i, i + 1)} aria-label={`Move ${e.title} down`} icon={<ArrowDown className="h-4 w-4" aria-hidden />} />
+                  </span>
+                )}
+              </li>
+            ))}
+          </ol>
         ) : (
           <p className="mt-1">Nothing yet. Press Feature on an upcoming event below and it shows on the home page straight away.</p>
         )}
         {live.length > onHome.length && (
-          <p className="mt-1 text-ink-500">{live.length - onHome.length} more featured: they show first on the events page but not on the home page. Remove one above to make room.</p>
+          <p className="mt-1 text-ink-500">{live.length - onHome.length} more featured: they show first on the events page but not on the home page. Move one into the first 3 to show it there.</p>
         )}
-        <p className="mt-1 text-ink-500">Ended events don’t show on the home page. Tip: you can also press “Feature on home page” on any event page.</p>
+        <p className="mt-1 text-ink-500">Visitors see featured events in this order; a newly featured event goes last. Ended events don’t show on the home page. Tip: you can also press “Feature on home page” on any event page.</p>
       </Card>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <Segmented
@@ -136,6 +181,7 @@ export const FeaturedEventsPage: React.FC = () => {
                     {e.over && <Badge tone="neutral">Ended</Badge>}
                     {e.hidden_by_admin && <Badge tone="danger">Hidden</Badge>}
                     {!e.listed_on_platform && <Badge tone="neutral">{e.own_site ? `Only on ${e.own_site}` : 'Not on Eventlaya · link only'}</Badge>}
+                    {e.hide_organizer && <Badge tone="neutral">Organizer hidden</Badge>}
                   </p>
                   <p className="truncate text-sm text-ink-500">{[e.organizer, fmtDate(e.start_date), e.location].filter(Boolean).join(' · ')}</p>
                 </div>
@@ -143,6 +189,12 @@ export const FeaturedEventsPage: React.FC = () => {
                   <Button size="sm" variant="secondary" loading={hide.isPending} onClick={() => hide.mutate({ e, hidden: false })}>Show again</Button>
                 ) : (
                   <Button size="sm" variant="ghost" className="text-red-700" onClick={() => { setReason(''); setHiding(e) }}>Hide</Button>
+                )}
+                {!e.hidden_by_admin && (
+                  <Button size="sm" variant="secondary" loading={organizer.isPending && organizer.variables?.id === e.id} disabled={organizer.isPending} onClick={() => organizer.mutate(e)}
+                    title={e.hide_organizer ? 'Show “Organised by” on the event page again' : 'Hide “Organised by” and the organizer’s name on the event page'}>
+                    {e.hide_organizer ? 'Show organizer' : 'Hide organizer'}
+                  </Button>
                 )}
                 {!e.hidden_by_admin && (
                   <Button size="sm" variant="secondary" loading={listing.isPending && listing.variables?.id === e.id} disabled={listing.isPending} onClick={() => listing.mutate(e)}

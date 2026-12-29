@@ -6,7 +6,7 @@ from django.shortcuts import get_object_or_404
 from rest_framework import viewsets, permissions, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from .models import Event, EventTicket, EventGate, GateScanLog, StaffGateAssignment, TicketType
+from .models import Event, EventTicket, EventGate, GateScanLog, StaffGateAssignment, TicketType, featured_first
 from .serializers import EventSerializer, EventTicketSerializer, GateScanLogSerializer, EventGateSerializer, EventPageSerializer, assignment_data
 from .ticketing import public_ticket_types, ticket_type_breakdown, ticket_type_gate_error
 from apps.accounts.tenancy import scope_events, scope_listed_events
@@ -135,7 +135,7 @@ class PublicEventListView(APIView):
         if when == 'upcoming':
             # Includes events happening today; finished ones drop off on their own.
             events = events.filter(not_over).exclude(status__in=[Event.Status.COMPLETED, Event.Status.CANCELLED])
-            events = events.order_by('-is_featured', 'start_date', 'start_time')
+            events = events.order_by(*featured_first(), 'start_date', 'start_time')
         elif when == 'past':
             events = events.filter(~not_over | models.Q(status=Event.Status.COMPLETED)).order_by('-start_date')
 

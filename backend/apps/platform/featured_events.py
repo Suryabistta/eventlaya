@@ -2,15 +2,18 @@
 
 GET  /api/platform/events/?search=&featured=1   published events, featured first (newest dates first otherwise)
 POST /api/platform/events/<id>/feature/         {is_featured: bool}
+POST /api/platform/events/featured-order/       {ids: [...]}  the featured events in the order visitors see them
 POST /api/platform/events/<id>/listing/         {listed: bool}  on / off Eventlaya's own lists (white-label site keeps it)
+POST /api/platform/events/<id>/organizer/       {hidden: bool}  hide / show "Organised by" on the event page
 """
-from django.db.models import Q
+from django.db import transaction
+from django.db.models import Max, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.events.models import Event
+from apps.events.models import Event, featured_first
 from .models import AdminAction
 from .org_admin import log
 from .views import IsSuperadmin
@@ -24,6 +27,7 @@ def event_row(e):
     return {
         'id': str(e.id), 'title': e.title, 'slug': e.slug, 'status': e.status, 'is_featured': e.is_featured,
         'hidden_by_admin': e.hidden_by_admin, 'hidden_reason': e.hidden_reason, 'listed_on_platform': e.listed_on_platform,
+        'hide_organizer': e.hide_organizer,
         'start_date': e.start_date, 'location': e.location, 'over': over,
         'organizer': e.organizer.organization_name or e.organizer.get_full_name() or e.organizer.username,
         'own_site': _own_site(e.organizer),
@@ -47,7 +51,7 @@ class FeaturedEventListView(APIView):
             qs = qs.filter(Q(title__icontains=search) | Q(organizer__organization_name__icontains=search) | Q(location__icontains=search))
         if request.query_params.get('featured') == '1':
             qs = qs.filter(is_featured=True)
-        return Response([event_row(e) for e in qs.order_by('-is_featured', '-start_date')[:100]])
+        return Response([event_row(e) for e in qs.order_by(*featured_first(), '-start_date')[:100]])
 
 
 class FeatureEventView(APIView):
@@ -60,9 +64,32 @@ class FeatureEventView(APIView):
             return Response({'error': 'This event is off Eventlaya’s lists. Show it on Eventlaya first, then feature it.'}, status=400)
         if event.is_featured != featured:
             event.is_featured = featured
-            event.save(update_fields=['is_featured', 'updated_at'])
+            if featured:  # last in line: it doesn't push out the ones already placed
+                event.featured_rank = (Event.objects.filter(is_featured=True).aggregate(m=Max('featured_rank'))['m'] or 0) + 1
+            event.save(update_fields=['is_featured', 'featured_rank', 'updated_at'])
             log(request, event.organizer, AdminAction.Kind.FEATURED_EVENT if featured else AdminAction.Kind.UNFEATURED_EVENT, event.title)
         return Response(event_row(event))
+
+
+class FeaturedOrderView(APIView):
+    """POST /api/platform/events/featured-order/ {ids}: puts the featured events in this order everywhere on Eventlaya
+    (home page, events page, the app). Featured events left out (ended ones, say) keep their order after these."""
+    permission_classes = [IsSuperadmin]
+
+    def post(self, request):
+        ids = request.data.get('ids')
+        if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids) or len(set(ids)) != len(ids):
+            return Response({'error': 'Send the featured events’ ids in order.'}, status=400)
+        with transaction.atomic():
+            featured = {str(e.pk): e for e in Event.objects.select_for_update().filter(is_featured=True)
+                        .order_by('featured_rank', 'start_date', 'start_time')}
+            if any(i not in featured for i in ids):
+                return Response({'error': 'The featured events changed meanwhile. Reload the page and try again.'}, status=400)
+            ordered = [featured[i] for i in ids] + [e for i, e in featured.items() if i not in ids]
+            for rank, e in enumerate(ordered, 1):
+                e.featured_rank = rank
+            Event.objects.bulk_update(ordered, ['featured_rank'])
+        return Response({'ids': [str(e.pk) for e in ordered]})
 
 
 class HideEventView(APIView):
@@ -102,4 +129,21 @@ class EventListingView(APIView):
                 event.is_featured = False
             event.save(update_fields=['listed_on_platform', 'is_featured', 'updated_at'])
             log(request, event.organizer, AdminAction.Kind.LISTED_EVENT if listed else AdminAction.Kind.UNLISTED_EVENT, event.title)
+        return Response(event_row(event))
+
+
+class HideOrganizerView(APIView):
+    """POST /api/platform/events/<id>/organizer/ {hidden: bool}: hide or show the "Organised by" line and the
+    organizer's name in the Organizer box on the event page. The partner credit and contact details stay."""
+    permission_classes = [IsSuperadmin]
+
+    def post(self, request, pk):
+        event = get_object_or_404(Event.objects.select_related('organizer'), pk=pk)
+        hidden = request.data.get('hidden')
+        if not isinstance(hidden, bool):
+            return Response({'error': 'Send hidden as true or false.'}, status=400)
+        if event.hide_organizer != hidden:
+            event.hide_organizer = hidden
+            event.save(update_fields=['hide_organizer', 'updated_at'])
+            log(request, event.organizer, AdminAction.Kind.HID_ORGANIZER if hidden else AdminAction.Kind.SHOWED_ORGANIZER, event.title)
         return Response(event_row(event))

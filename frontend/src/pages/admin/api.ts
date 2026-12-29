@@ -17,6 +17,7 @@ export interface FeaturedEventRow {
   hidden_reason: string
   /** Off = not on Eventlaya's own lists; still on the organizer's white-label site and by link */
   listed_on_platform: boolean
+  hide_organizer: boolean
   /** Host of the organizer's live white-label site, '' if none */
   own_site: string
 }
@@ -236,6 +237,8 @@ export const platformApi = {
     request<FeaturedEventRow[]>(`/platform/events/?${new URLSearchParams({ search, ...(onlyFeatured ? { featured: '1' } : {}) })}`),
   hideEvent: (id: string, hidden: boolean, reason = '') => request<FeaturedEventRow>(`/platform/events/${id}/hide/`, json('POST', { hidden, reason })),
   listEvent: (id: string, listed: boolean) => request<FeaturedEventRow>(`/platform/events/${id}/listing/`, json('POST', { listed })),
+  hideOrganizer: (id: string, hidden: boolean) => request<FeaturedEventRow>(`/platform/events/${id}/organizer/`, json('POST', { hidden })),
+  orderFeatured: (ids: string[]) => request<{ ids: string[] }>('/platform/events/featured-order/', json('POST', { ids })),
   featureEvent: (id: string, is_featured: boolean) => request<FeaturedEventRow>(`/platform/events/${id}/feature/`, json('POST', { is_featured })),
   eventTypes: () => request<EventCategoryItem[]>('/platform/event-categories/?all=1'),
   saveEventType: (c: Partial<EventCategoryItem>) =>

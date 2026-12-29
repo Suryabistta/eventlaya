@@ -38,9 +38,11 @@ urlpatterns = [
     path('featured-listings/', featured_listings.FeaturedListingListView.as_view(), name='platform_listings'),
     path('featured-listings/<str:kind>/<uuid:pk>/feature/', featured_listings.FeatureListingView.as_view(), name='platform_listing_feature'),
     path('events/', featured_events.FeaturedEventListView.as_view(), name='platform_events'),
+    path('events/featured-order/', featured_events.FeaturedOrderView.as_view(), name='platform_featured_order'),
     path('events/<uuid:pk>/feature/', featured_events.FeatureEventView.as_view(), name='platform_event_feature'),
     path('events/<uuid:pk>/hide/', featured_events.HideEventView.as_view(), name='platform_event_hide'),
     path('events/<uuid:pk>/listing/', featured_events.EventListingView.as_view(), name='platform_event_listing'),
+    path('events/<uuid:pk>/organizer/', featured_events.HideOrganizerView.as_view(), name='platform_event_organizer'),
     path('activity/', views.ActivityView.as_view(), name='platform_activity'),
     path('segments/', segments.SegmentsView.as_view(), name='platform_segments'),
     # Billing

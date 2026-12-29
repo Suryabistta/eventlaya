@@ -4,6 +4,13 @@ from datetime import datetime, time, timedelta
 from django.db import models
 from django.conf import settings
 
+
+def featured_first():
+    """order_by() arguments: featured events first, in the superadmin's order; add the order of the rest after it."""
+    rank = models.Case(models.When(is_featured=True, then='featured_rank'), default=0)  # an old rank mustn't sort the rest
+    return [models.F('is_featured').desc(), rank.asc()]
+
+
 class Event(models.Model):
     class Status(models.TextChoices):
         DRAFT = 'draft', 'Draft'
@@ -98,6 +105,8 @@ class Event(models.Model):
     pass_managed_by_logo = models.CharField(max_length=500, blank=True, help_text='Image URL from /api/uploads/')
     # Set by the superadmin (Admin → Featured events): listed first on the events page, with a badge
     is_featured = models.BooleanField(default=False, db_index=True)
+    # Place among the featured events, set by the superadmin (1 = first; ties go by start date). Only counts while featured.
+    featured_rank = models.PositiveIntegerField(default=0)
     # Superadmin only: hide the "Organised by" line and organizer name on the public event page
     hide_organizer = models.BooleanField(default=False)
     # Superadmin moderation: hidden events are gone from every public page and list, and take no sign-ups

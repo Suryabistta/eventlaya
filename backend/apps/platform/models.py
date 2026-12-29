@@ -290,6 +290,8 @@ class AdminAction(models.Model):
         UNHID_EVENT = 'unhid_event', 'Showed a hidden event again'
         UNLISTED_EVENT = 'unlisted_event', 'Took an event off Eventlaya’s lists'
         LISTED_EVENT = 'listed_event', 'Put an event back on Eventlaya’s lists'
+        HID_ORGANIZER = 'hid_organizer', 'Hid “Organised by” on an event page'
+        SHOWED_ORGANIZER = 'showed_organizer', 'Showed “Organised by” on an event page again'
         UNFEATURED_LISTING = 'unfeatured_listing', 'Stopped featuring a venue or vendor'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
