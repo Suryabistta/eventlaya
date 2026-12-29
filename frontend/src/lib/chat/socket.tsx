@@ -41,7 +41,7 @@ const CHAT_ROLES = ['organizer', 'staff']
 const PING_MS = 25_000
 const MAX_BACKOFF_MS = 30_000
 
-const socketUrl = (token: string) => `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws/chat/?token=${encodeURIComponent(token)}`
+const socketUrl = () => `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws/chat/`
 
 /**
  * One WebSocket per tab for team chat. Reconnects with exponential backoff, refreshes the access token on
@@ -108,7 +108,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const token = tokenStore.access
       if (!token) return
       setStatus(everOpened ? 'reconnecting' : 'connecting')
-      const ws = new WebSocket(socketUrl(token))
+      const ws = new WebSocket(socketUrl(), ['bearer', token]) // not in the address: servers log addresses
       wsRef.current = ws
 
       ws.onmessage = (msg) => {

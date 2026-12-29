@@ -1,6 +1,7 @@
 """WebSocket endpoint /ws/chat/: one socket per client, receiving events for all of the user's chats.
 
-Auth: a simplejwt access token in `?token=<jwt>` or as the subprotocol pair ["bearer", "<jwt>"].
+Auth: a simplejwt access token as the subprotocol pair ["bearer", "<jwt>"], or in `?token=<jwt>` (app versions up to
+1.0.5; addresses end up in logs, so new clients use the subprotocol).
 The socket is accepted and then closed with 4401 (missing/invalid/expired token) or 4403 (chat module
 switched off for this user / account not allowed) so clients can tell auth failures from network drops.
 Access is re-checked every RECHECK_SECONDS while connected, and the socket is closed with 4401 when the

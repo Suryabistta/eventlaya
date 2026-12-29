@@ -8,8 +8,9 @@ import '../core/storage.dart';
 
 enum ChatConnection { offline, connecting, online, disabled }
 
-/// One WebSocket per signed-in user (`/ws/chat/?token=<access>`), carrying
-/// events for all their conversations.
+/// One WebSocket per signed-in user (`/ws/chat/`), carrying
+/// events for all their conversations. The access token travels as the
+/// subprotocol pair `bearer, <token>`, not in the address: servers log addresses.
 ///
 /// - Reconnects with exponential backoff (1 s → 30 s) after drops.
 /// - Close 4401 (token missing/expired): refreshes the access token and
@@ -39,13 +40,12 @@ class ChatSocket {
   Stream<Map<String, dynamic>> get events => _events.stream;
   bool get isOnline => status.value == ChatConnection.online;
 
-  /// `https://host` → `wss://host/ws/chat/?token=…`.
-  static Uri wsUri(String server, String token) {
+  /// `https://host` → `wss://host/ws/chat/`.
+  static Uri wsUri(String server) {
     final base = Uri.parse(server);
     return base.replace(
       scheme: base.scheme == 'https' ? 'wss' : 'ws',
       path: '${base.path.replaceAll(RegExp(r'/$'), '')}/ws/chat/',
-      queryParameters: {'token': token},
     );
   }
 
@@ -72,9 +72,9 @@ class ChatSocket {
       _stopInternal(ChatConnection.offline);
       return;
     }
-    final uri = wsUri(await AppStorage.getServerUrl(), token);
+    final uri = wsUri(await AppStorage.getServerUrl());
     try {
-      final channel = WebSocketChannel.connect(uri);
+      final channel = WebSocketChannel.connect(uri, protocols: ['bearer', token]);
       _channel = channel;
       await channel.ready;
       if (!_running || _channel != channel) {

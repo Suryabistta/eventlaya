@@ -19,6 +19,9 @@ django_asgi_app = get_asgi_application()
 from channels.routing import ProtocolTypeRouter, URLRouter  # noqa: E402
 
 from apps.chat.routing import websocket_urlpatterns  # noqa: E402
+from apps.core.log_redaction import install as install_log_redaction  # noqa: E402
+
+install_log_redaction()  # ?token=... never reaches the server log
 
 application = ProtocolTypeRouter({
     'http': django_asgi_app,

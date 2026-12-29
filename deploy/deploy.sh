@@ -42,6 +42,8 @@ bash /tmp/eventlaya-deploy/enable_websockets.sh
 bash /tmp/eventlaya-deploy/enable_seo_routes.sh
 # Request timing in the Nginx access log (request_time / upstream_response_time); no-op once in place.
 bash /tmp/eventlaya-deploy/enable_timed_logs.sh
+# Mask sign-in tokens (?token=...) in the Nginx access log; no-op once in place.
+bash /tmp/eventlaya-deploy/enable_log_redaction.sh
 # Keep the systemd unit in step with the repo (ASGI/uvicorn workers).
 if ! cmp -s /tmp/eventlaya-deploy/eventlaya.service /etc/systemd/system/eventlaya.service; then
   install -m 644 /tmp/eventlaya-deploy/eventlaya.service /etc/systemd/system/eventlaya.service
