@@ -534,7 +534,7 @@ const OrganizerLine: React.FC<{ event: PublicEvent; className?: string; large?: 
       {/* Phones: Managed by on its own row under Organised by. Desktop: same row, to the right */}
       <p className="flex min-w-0 flex-col gap-0.5 text-sm text-ink-600 sm:flex-row sm:items-center sm:gap-3">
         <span className="min-w-0">
-          {large ? '' : 'Organised by '}
+          {large ? '' : `${event.organizer_label || 'Organised by'} `}
           <span className="font-semibold text-ink-900">{name}</span>
           {event.organizer_info?.verified && <VerifiedBadge />}
         </span>

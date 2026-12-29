@@ -6,6 +6,7 @@ import { Badge, Button, Card, EmptyState, ErrorState, Modal, PageHeader, Skeleto
 import { cn } from '@/lib/utils'
 import { api } from '@/services/api'
 import { platformApi, type FeaturedEventRow } from './api'
+import { EventCreditsModal } from './EventCreditsModal'
 import { PAGE, Segmented, fmtDate } from './shared'
 
 /** Superadmin → Featured events: featured events come first on the events page, with a badge. */
@@ -78,16 +79,8 @@ export const FeaturedEventsPage: React.FC = () => {
     },
     onError: (err: Error) => toast.error('Couldn’t update the event', err.message),
   })
-  // "Organised by" on the event page (also a button on the event page itself)
-  const organizer = useMutation({
-    mutationFn: (e: FeaturedEventRow) => platformApi.hideOrganizer(e.id, !e.hide_organizer),
-    onSuccess: (e) => {
-      void qc.invalidateQueries({ queryKey: ['admin-featured-events'] })
-      void qc.invalidateQueries({ queryKey: ['publicEvent'] })
-      toast.success(e.hide_organizer ? `“Organised by” is hidden on ${e.title}` : `“Organised by” shows on ${e.title} again`)
-    },
-    onError: (err: Error) => toast.error('Couldn’t update the event', err.message),
-  })
+  // "Organised by" and the partner credit under the event title
+  const [crediting, setCrediting] = useState<FeaturedEventRow | null>(null)
   const [hiding, setHiding] = useState<FeaturedEventRow | null>(null)
   const [reason, setReason] = useState('')
 
@@ -102,7 +95,8 @@ export const FeaturedEventsPage: React.FC = () => {
       >
         <Textarea label="Reason (the organizer sees this)" rows={3} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Misleading ticket information. Fix it and contact us." />
       </Modal>
-      <PageHeader title="Featured & hidden events" description="Featured events are listed first on the events page and in the app. “Off Eventlaya” takes an event off Eventlaya’s own lists (events page, home page, search, the app) but keeps it on the organizer’s own site, and its link still works. “Hide organizer” removes “Organised by” from the event page. Hidden events disappear from every public page and take no sign-ups; the organizer sees your reason." />
+      {crediting && <EventCreditsModal key={crediting.id} event={crediting} onClose={() => setCrediting(null)} />}
+      <PageHeader title="Featured & hidden events" description="Featured events are listed first on the events page and in the app. “Off Eventlaya” takes an event off Eventlaya’s own lists (events page, home page, search, the app) but keeps it on the organizer’s own site, and its link still works. “Credits” hides or rewords “Organised by” on the event page. Hidden events disappear from every public page and take no sign-ups; the organizer sees your reason." />
       <Card className="border-marigold-200 bg-marigold-50 p-4 text-sm text-ink-700">
         <p className="font-semibold text-ink-900">
           <Star className="mr-1.5 inline h-4 w-4 fill-current text-marigold-500" aria-hidden />
@@ -191,9 +185,8 @@ export const FeaturedEventsPage: React.FC = () => {
                   <Button size="sm" variant="ghost" className="text-red-700" onClick={() => { setReason(''); setHiding(e) }}>Hide</Button>
                 )}
                 {!e.hidden_by_admin && (
-                  <Button size="sm" variant="secondary" loading={organizer.isPending && organizer.variables?.id === e.id} disabled={organizer.isPending} onClick={() => organizer.mutate(e)}
-                    title={e.hide_organizer ? 'Show “Organised by” on the event page again' : 'Hide “Organised by” and the organizer’s name on the event page'}>
-                    {e.hide_organizer ? 'Show organizer' : 'Hide organizer'}
+                  <Button size="sm" variant="secondary" onClick={() => setCrediting(e)} aria-label={`Credits for ${e.title}`} title="Show, hide or reword “Organised by” and the partner credit on the event page">
+                    Credits
                   </Button>
                 )}
                 {!e.hidden_by_admin && (

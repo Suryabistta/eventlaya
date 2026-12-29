@@ -18,10 +18,20 @@ export interface FeaturedEventRow {
   /** Off = not on Eventlaya's own lists; still on the organizer's white-label site and by link */
   listed_on_platform: boolean
   hide_organizer: boolean
+  /** Wording before the organizer's name; '' = "Organised by" */
+  organizer_label: string
+  /** Organizer's name as the event page shows it */
+  organizer_credit: string
+  show_managed_by: boolean
+  managed_by_label: string
+  managed_by: string
+  managed_by_logo: string
   /** Host of the organizer's live white-label site, '' if none */
   own_site: string
 }
 import { request, type Banner, type City, type DomainCheckResult, type TenantDomainStatus, type VendorCategory } from '@/services/api'
+
+export type EventCredits = Pick<FeaturedEventRow, 'hide_organizer' | 'organizer_label' | 'show_managed_by' | 'managed_by_label' | 'managed_by' | 'managed_by_logo'>
 
 export type ReviewStatus = 'pending' | 'approved' | 'rejected'
 export type MarketplaceAccess = 'none' | 'pending' | 'approved' | 'rejected'
@@ -238,6 +248,7 @@ export const platformApi = {
   hideEvent: (id: string, hidden: boolean, reason = '') => request<FeaturedEventRow>(`/platform/events/${id}/hide/`, json('POST', { hidden, reason })),
   listEvent: (id: string, listed: boolean) => request<FeaturedEventRow>(`/platform/events/${id}/listing/`, json('POST', { listed })),
   hideOrganizer: (id: string, hidden: boolean) => request<FeaturedEventRow>(`/platform/events/${id}/organizer/`, json('POST', { hidden })),
+  eventCredits: (id: string, credits: EventCredits) => request<FeaturedEventRow>(`/platform/events/${id}/credits/`, json('POST', credits)),
   orderFeatured: (ids: string[]) => request<{ ids: string[] }>('/platform/events/featured-order/', json('POST', { ids })),
   featureEvent: (id: string, is_featured: boolean) => request<FeaturedEventRow>(`/platform/events/${id}/feature/`, json('POST', { is_featured })),
   eventTypes: () => request<EventCategoryItem[]>('/platform/event-categories/?all=1'),

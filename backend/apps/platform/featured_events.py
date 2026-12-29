@@ -5,15 +5,18 @@ POST /api/platform/events/<id>/feature/         {is_featured: bool}
 POST /api/platform/events/featured-order/       {ids: [...]}  the featured events in the order visitors see them
 POST /api/platform/events/<id>/listing/         {listed: bool}  on / off Eventlaya's own lists (white-label site keeps it)
 POST /api/platform/events/<id>/organizer/       {hidden: bool}  hide / show "Organised by" on the event page
+POST /api/platform/events/<id>/credits/         the whole credits line: organizer (show, wording) and partner credit
 """
 from django.db import transaction
 from django.db.models import Max, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.events.models import Event, featured_first
+from apps.events.pass_credits import organizer_credit
 from .models import AdminAction
 from .org_admin import log
 from .views import IsSuperadmin
@@ -27,7 +30,9 @@ def event_row(e):
     return {
         'id': str(e.id), 'title': e.title, 'slug': e.slug, 'status': e.status, 'is_featured': e.is_featured,
         'hidden_by_admin': e.hidden_by_admin, 'hidden_reason': e.hidden_reason, 'listed_on_platform': e.listed_on_platform,
-        'hide_organizer': e.hide_organizer,
+        'hide_organizer': e.hide_organizer, 'organizer_label': e.organizer_label, 'organizer_credit': organizer_credit(e.organizer)['name'],
+        'show_managed_by': e.show_managed_by, 'managed_by_label': e.managed_by_label, 'managed_by': e.managed_by,
+        'managed_by_logo': e.managed_by_logo,
         'start_date': e.start_date, 'location': e.location, 'over': over,
         'organizer': e.organizer.organization_name or e.organizer.get_full_name() or e.organizer.username,
         'own_site': _own_site(e.organizer),
@@ -146,4 +151,38 @@ class HideOrganizerView(APIView):
             event.hide_organizer = hidden
             event.save(update_fields=['hide_organizer', 'updated_at'])
             log(request, event.organizer, AdminAction.Kind.HID_ORGANIZER if hidden else AdminAction.Kind.SHOWED_ORGANIZER, event.title)
+        return Response(event_row(event))
+
+
+class EventCreditsSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Event
+        fields = ['hide_organizer', 'organizer_label', 'show_managed_by', 'managed_by_label', 'managed_by', 'managed_by_logo']
+
+    def validate_managed_by_logo(self, value):
+        from .catalog import safe_url
+        return safe_url(value, 'Logo')
+
+    def validate(self, data):
+        show = data.get('show_managed_by', self.instance.show_managed_by)
+        if show and not data.get('managed_by', self.instance.managed_by).strip():
+            raise serializers.ValidationError({'managed_by': 'Enter the partner’s name, or turn this off.'})
+        return data
+
+
+class EventCreditsView(APIView):
+    """POST /api/platform/events/<id>/credits/: the line under the event title on any organizer's event page. The
+    organizer part (show, wording) is the superadmin's alone; the partner credit is also in the organizer's own editor."""
+    permission_classes = [IsSuperadmin]
+
+    def post(self, request, pk):
+        event = get_object_or_404(Event.objects.select_related('organizer'), pk=pk)
+        s = EventCreditsSerializer(event, data=request.data, partial=True)
+        s.is_valid(raise_exception=True)
+        changed = [k for k, v in s.validated_data.items() if getattr(event, k) != v]
+        if changed:
+            for k in changed:
+                setattr(event, k, s.validated_data[k])
+            event.save(update_fields=[*changed, 'updated_at'])
+            log(request, event.organizer, AdminAction.Kind.CHANGED_CREDITS, event.title)
         return Response(event_row(event))

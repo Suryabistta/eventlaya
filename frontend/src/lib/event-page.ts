@@ -105,6 +105,8 @@ export type PublicEvent = Event &
     /** Only present when the organizer switched "Managed by" on */
     /** Superadmin hid "Organised by" for this event */
     hide_organizer?: boolean
+    /** "Organised by", or the superadmin's wording for this event */
+    organizer_label?: string
     managed_by_info?: { name: string; logo: string | null; label?: string } | null
     /** Applications stage (null when off) */
     applications?: PublicApplications | null

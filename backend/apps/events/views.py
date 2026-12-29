@@ -202,6 +202,7 @@ class PublicEventDetailView(APIView):
         data['sub_events'] = sub_event_cards(event)
         data['parent'] = parent_card(event)
         data['hide_organizer'] = event.hide_organizer
+        data['organizer_label'] = event.organizer_label or 'Organised by'
         if event.external_register_enabled and event.external_register_url:
             data['external_register_enabled'] = True
             data['external_register_url'] = event.external_register_url

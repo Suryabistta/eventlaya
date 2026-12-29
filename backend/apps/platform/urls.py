@@ -43,6 +43,7 @@ urlpatterns = [
     path('events/<uuid:pk>/hide/', featured_events.HideEventView.as_view(), name='platform_event_hide'),
     path('events/<uuid:pk>/listing/', featured_events.EventListingView.as_view(), name='platform_event_listing'),
     path('events/<uuid:pk>/organizer/', featured_events.HideOrganizerView.as_view(), name='platform_event_organizer'),
+    path('events/<uuid:pk>/credits/', featured_events.EventCreditsView.as_view(), name='platform_event_credits'),
     path('activity/', views.ActivityView.as_view(), name='platform_activity'),
     path('segments/', segments.SegmentsView.as_view(), name='platform_segments'),
     # Billing

@@ -292,6 +292,7 @@ class AdminAction(models.Model):
         LISTED_EVENT = 'listed_event', 'Put an event back on Eventlaya’s lists'
         HID_ORGANIZER = 'hid_organizer', 'Hid “Organised by” on an event page'
         SHOWED_ORGANIZER = 'showed_organizer', 'Showed “Organised by” on an event page again'
+        CHANGED_CREDITS = 'changed_credits', 'Changed the credits on an event page'
         UNFEATURED_LISTING = 'unfeatured_listing', 'Stopped featuring a venue or vendor'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

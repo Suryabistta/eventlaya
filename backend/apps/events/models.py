@@ -109,6 +109,8 @@ class Event(models.Model):
     featured_rank = models.PositiveIntegerField(default=0)
     # Superadmin only: hide the "Organised by" line and organizer name on the public event page
     hide_organizer = models.BooleanField(default=False)
+    # Superadmin only: other wording for "Organised by" ("Presented by"...); blank = "Organised by"
+    organizer_label = models.CharField(max_length=40, blank=True)
     # Superadmin moderation: hidden events are gone from every public page and list, and take no sign-ups
     hidden_by_admin = models.BooleanField(default=False, db_index=True)
     hidden_reason = models.CharField(max_length=300, blank=True, help_text='Shown to the organizer')
